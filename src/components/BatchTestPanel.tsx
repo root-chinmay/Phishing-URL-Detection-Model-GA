@@ -8,7 +8,11 @@ import {
   Upload
 } from 'lucide-react';
 import { parseCsv, RESULTS_CSV_COLUMNS, toCsv } from '../engine/batch/csv';
-import { detectColumns, normaliseLabel } from '../engine/batch/labels';
+import {
+  detectColumns,
+  isModelOutputColumn,
+  normaliseLabel
+} from '../engine/batch/labels';
 import {
   buildSummaryCsvRows,
   computeMetrics,
@@ -24,6 +28,7 @@ import type {
 } from '../engine/batch/types';
 
 const MAX_DATA_ROWS = 20000;
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 const numberFmt = new Intl.NumberFormat();
 
 interface ParsedUpload {
@@ -137,14 +142,25 @@ export const BatchTestPanel: React.FC = () => {
 
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [wasCancelled, setWasCancelled] = useState<boolean>(false);
+  const [resultsClearedNotice, setResultsClearedNotice] = useState<boolean>(false);
   const [progress, setProgress] = useState<BatchProgress>({ scored: 0, total: 0 });
   const [results, setResults] = useState<BatchResultRow[] | null>(null);
   const [lastRunShortenerMode, setLastRunShortenerMode] = useState<'on' | 'off'>('off');
+
+  const clearStaleResults = () => {
+    if (results !== null) {
+      setResults(null);
+      setWasCancelled(false);
+      setResultsClearedNotice(true);
+      setProgress({ scored: 0, total: parsedUpload?.dataRows.length ?? 0 });
+    }
+  };
 
   const handleFile = async (file: File) => {
     setFileError(null);
     setResults(null);
     setWasCancelled(false);
+    setResultsClearedNotice(false);
 
     const lowerName = file.name.toLowerCase();
     if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls')) {
@@ -161,8 +177,33 @@ export const BatchTestPanel: React.FC = () => {
       return;
     }
 
+    if (file.size === 0) {
+      setParsedUpload(null);
+      setFileError('The selected CSV file is empty.');
+      return;
+    }
+
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+      setParsedUpload(null);
+      setFileError(
+        `File size (${sizeMb} MB) exceeds the 10 MB limit. Please upload a CSV with at most ${numberFmt.format(MAX_DATA_ROWS)} rows.`
+      );
+      return;
+    }
+
     const text = await file.text();
-    const allRows = parseCsv(text);
+    let allRows: string[][];
+    try {
+      allRows = parseCsv(text);
+    } catch (err) {
+      setParsedUpload(null);
+      setFileError(
+        err instanceof Error ? err.message : 'Failed to parse CSV file.'
+      );
+      return;
+    }
+
     if (allRows.length === 0) {
       setParsedUpload(null);
       setFileError('The selected CSV file is empty.');
@@ -205,6 +246,16 @@ export const BatchTestPanel: React.FC = () => {
   const handleRunTest = async () => {
     if (!parsedUpload || isRunning) return;
 
+    if (
+      labelColIndex !== null &&
+      isModelOutputColumn(parsedUpload.headers[labelColIndex] ?? '')
+    ) {
+      setFileError(
+        'Cannot use a model-output column as the ground-truth label column.'
+      );
+      return;
+    }
+
     const inputRows: BatchInputRow[] = parsedUpload.dataRows.map((cells, idx) => {
       const rawUrl = cells[urlColIndex] ?? '';
       if (labelColIndex !== null) {
@@ -228,6 +279,7 @@ export const BatchTestPanel: React.FC = () => {
     abortRef.current = controller;
     setIsRunning(true);
     setWasCancelled(false);
+    setResultsClearedNotice(false);
     setResults(null);
     setLastRunShortenerMode(resolveShorteners ? 'on' : 'off');
     setProgress({ scored: 0, total: inputRows.length });
@@ -287,6 +339,9 @@ export const BatchTestPanel: React.FC = () => {
   };
 
   const previewRows = parsedUpload ? parsedUpload.dataRows.slice(0, 5) : [];
+  const blockedModelOutputCols = parsedUpload
+    ? parsedUpload.headers.filter((h) => isModelOutputColumn(h))
+    : [];
   const progressPct =
     progress.total > 0 ? Math.min(100, Math.round((progress.scored / progress.total) * 100)) : 0;
 
@@ -387,7 +442,10 @@ export const BatchTestPanel: React.FC = () => {
                 <label className="block text-[11px] text-slate-400 mb-1">URL Column</label>
                 <select
                   value={urlColIndex}
-                  onChange={(e) => setUrlColIndex(Number(e.target.value))}
+                  onChange={(e) => {
+                    setUrlColIndex(Number(e.target.value));
+                    clearStaleResults();
+                  }}
                   disabled={isRunning}
                   className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 focus:outline-none focus:border-blue-500"
                 >
@@ -403,18 +461,29 @@ export const BatchTestPanel: React.FC = () => {
                 <label className="block text-[11px] text-slate-400 mb-1">Label Column</label>
                 <select
                   value={labelColIndex === null ? '' : String(labelColIndex)}
-                  onChange={(e) =>
-                    setLabelColIndex(e.target.value === '' ? null : Number(e.target.value))
-                  }
+                  onChange={(e) => {
+                    const nextVal = e.target.value === '' ? null : Number(e.target.value);
+                    if (
+                      nextVal !== null &&
+                      isModelOutputColumn(parsedUpload.headers[nextVal] ?? '')
+                    ) {
+                      return;
+                    }
+                    setLabelColIndex(nextVal);
+                    clearStaleResults();
+                  }}
                   disabled={isRunning}
                   className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 focus:outline-none focus:border-blue-500"
                 >
                   <option value="">— none —</option>
-                  {parsedUpload.headers.map((h, idx) => (
-                    <option key={idx} value={idx}>
-                      {h} (col {idx + 1})
-                    </option>
-                  ))}
+                  {parsedUpload.headers.map((h, idx) => {
+                    const blocked = isModelOutputColumn(h);
+                    return (
+                      <option key={idx} value={idx} disabled={blocked}>
+                        {h} (col {idx + 1}){blocked ? ' — model output (blocked)' : ''}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
 
@@ -425,7 +494,10 @@ export const BatchTestPanel: React.FC = () => {
                   </label>
                   <select
                     value={defaultLabel}
-                    onChange={(e) => setDefaultLabel(e.target.value as NormalisedLabel)}
+                    onChange={(e) => {
+                      setDefaultLabel(e.target.value as NormalisedLabel);
+                      clearStaleResults();
+                    }}
                     disabled={isRunning}
                     className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 focus:outline-none focus:border-blue-500"
                   >
@@ -436,6 +508,15 @@ export const BatchTestPanel: React.FC = () => {
                 </div>
               )}
             </div>
+
+            {blockedModelOutputCols.length > 0 && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300 flex items-start space-x-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  Model-output column(s) detected ({blockedModelOutputCols.join(', ')}). They are disabled in the Label Column selector to prevent self-evaluation.
+                </span>
+              </div>
+            )}
 
             {/* 5-row preview table */}
             <div className="overflow-x-auto rounded-lg border border-slate-800">
@@ -475,7 +556,10 @@ export const BatchTestPanel: React.FC = () => {
               <input
                 type="checkbox"
                 checked={resolveShorteners}
-                onChange={(e) => setResolveShorteners(e.target.checked)}
+                onChange={(e) => {
+                  setResolveShorteners(e.target.checked);
+                  clearStaleResults();
+                }}
                 disabled={isRunning}
                 className="accent-blue-600 w-4 h-4 rounded"
               />
@@ -483,6 +567,12 @@ export const BatchTestPanel: React.FC = () => {
                 Resolve short links (slower; matches the live Scanner; depends on network)
               </span>
             </label>
+          </div>
+        )}
+
+        {resultsClearedNotice && !results && !isRunning && parsedUpload && (
+          <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300">
+            Settings changed — previous results were cleared. Click <strong>Run test</strong> to re-evaluate.
           </div>
         )}
 
@@ -529,6 +619,38 @@ export const BatchTestPanel: React.FC = () => {
         {/* 5. Results & Metrics */}
         {metrics && results && (
           <div className="space-y-6 pt-2 border-t border-slate-800">
+            {/* Evaluation Coverage Banner */}
+            <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-slate-300">
+                  Valid ground-truth labels:{' '}
+                  <strong className="font-mono text-emerald-400">
+                    {numberFmt.format(metrics.labelledRows)}
+                  </strong>{' '}
+                  <span className="text-slate-500">
+                    / {numberFmt.format(metrics.totalRows)} total
+                  </span>
+                </span>
+                <span className="text-slate-300">
+                  Excluded from evaluation:{' '}
+                  <strong className="font-mono text-amber-300">
+                    {numberFmt.format(metrics.totalRows - metrics.labelledRows)}
+                  </strong>
+                  {metrics.totalRows - metrics.labelledRows > 0 && (
+                    <span className="text-slate-400 ml-1">
+                      ({numberFmt.format(Math.max(0, metrics.totalRows - metrics.labelledRows - metrics.errorRows))} unknown label,{' '}
+                      {numberFmt.format(metrics.errorRows)} error)
+                    </span>
+                  )}
+                </span>
+              </div>
+              {metrics.labelledRows === 0 && (
+                <span className="text-amber-300 text-[11px]">
+                  No benign/phishing ground-truth labels — confusion metrics show N/A.
+                </span>
+              )}
+            </div>
+
             {/* Strict vs Cautious Metric Cards */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <RuleCard
