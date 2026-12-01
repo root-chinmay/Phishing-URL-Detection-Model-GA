@@ -50,21 +50,35 @@ export function detectDelimiter(firstLine: string): ',' | ';' | '\t' {
   return ',';
 }
 
-function extractFirstLine(text: string): string {
-  let inQuotes = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === '"') {
-      if (inQuotes && text[i + 1] === '"') {
-        i++;
-      } else {
-        inQuotes = !inQuotes;
+function extractFirstNonEmptyLine(text: string): string {
+  let i = 0;
+  while (i < text.length) {
+    let inQuotes = false;
+    const lineStart = i;
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === '"') {
+        if (inQuotes && text[i + 1] === '"') {
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (!inQuotes && (ch === '\n' || ch === '\r')) {
+        break;
       }
-    } else if (!inQuotes && (ch === '\n' || ch === '\r')) {
-      return text.slice(0, i);
+      i++;
+    }
+    const line = text.slice(lineStart, i);
+    if (line.trim().length > 0) {
+      return line;
+    }
+    if (text[i] === '\r' && text[i + 1] === '\n') {
+      i += 2;
+    } else if (i < text.length) {
+      i++;
     }
   }
-  return text;
+  return '';
 }
 
 export function parseCsv(rawText: string): string[][] {
@@ -72,7 +86,8 @@ export function parseCsv(rawText: string): string[][] {
   const text = rawText.charCodeAt(0) === 0xfeff ? rawText.slice(1) : rawText;
   if (!text) return [];
 
-  const firstLine = extractFirstLine(text);
+  const firstLine = extractFirstNonEmptyLine(text);
+  if (!firstLine) return [];
   const delimiter = detectDelimiter(firstLine);
 
   const rows: string[][] = [];
@@ -80,6 +95,7 @@ export function parseCsv(rawText: string): string[][] {
   let field = '';
   let inQuotes = false;
   let fieldWasQuoted = false;
+  let quoteOpenedRow = 1;
 
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
@@ -101,6 +117,7 @@ export function parseCsv(rawText: string): string[][] {
     if (ch === '"' && field.length === 0) {
       inQuotes = true;
       fieldWasQuoted = true;
+      quoteOpenedRow = rows.length + 1;
     } else if (ch === delimiter) {
       row.push(field);
       field = '';
@@ -120,6 +137,10 @@ export function parseCsv(rawText: string): string[][] {
     } else {
       field += ch;
     }
+  }
+
+  if (inQuotes) {
+    throw new Error(`Malformed CSV: unclosed quote starting at row ${quoteOpenedRow}.`);
   }
 
   // Flush final row if there is trailing data or a trailing delimiter/quote

@@ -10,7 +10,8 @@ const BENIGN_VALUES = new Set([
   'good',
   'clean',
   'ham',
-  'negative'
+  'negative',
+  'normal'
 ]);
 
 const PHISHING_VALUES = new Set([
@@ -47,6 +48,33 @@ const LABEL_HEADER_NAMES = new Set([
   'original_label'
 ]);
 
+export const MODEL_OUTPUT_COLUMN_NAMES = new Set([
+  // Batch CSV output columns (src/engine/batch/csv.ts)
+  'predicted_class',
+  'predicted_phishing_percent',
+  'outcome_strict',
+  'outcome_cautious',
+  'confidence',
+  'top_reasons',
+  'detector_version',
+  // DetectionResult & inference_engine output fields (urlDetector.ts, inference_engine.py)
+  'classification',
+  'risk_percentage',
+  'benign_percentage',
+  'malicious_probability',
+  'benign_probability',
+  'prediction_confidence',
+  'conformal_prediction_set',
+  'uncertainty_status',
+  'out_of_distribution',
+  'top_risk_factors',
+  'model_version'
+]);
+
+export function isModelOutputColumn(header: string): boolean {
+  return MODEL_OUTPUT_COLUMN_NAMES.has(header.trim().toLowerCase());
+}
+
 export function normaliseLabel(raw: string | null | undefined): NormalisedLabel {
   const clean = (raw ?? '').trim().toLowerCase();
   if (!clean) return 'unknown';
@@ -66,6 +94,9 @@ function looksLikeUrl(cell: string): boolean {
   const trimmed = cell.trim();
   if (!trimmed || /\s/.test(trimmed)) return false;
   if (URL_HEADER_NAMES.has(trimmed.toLowerCase())) return false;
+  if (/^(?:https?|ftp):\/\//i.test(trimmed)) return true;
+  if (/^localhost(?::\d+)?(?:[/?#]|$)/i.test(trimmed)) return true;
+  if (/^\[[0-9a-f:]+\](?::\d+)?(?:[/?#]|$)/i.test(trimmed)) return true;
   return trimmed.includes('.');
 }
 
@@ -81,7 +112,9 @@ export function detectColumns(firstRow: string[], _secondRow?: string[]): Detect
 
   const firstCell = (firstRow[0] ?? '').trim();
   const hasUrlHeader = firstRow.some((h) => URL_HEADER_NAMES.has(h.trim().toLowerCase()));
-  const hasLabelHeader = firstRow.some((h) => LABEL_HEADER_NAMES.has(h.trim().toLowerCase()));
+  const hasLabelHeader = firstRow.some(
+    (h) => !isModelOutputColumn(h) && LABEL_HEADER_NAMES.has(h.trim().toLowerCase())
+  );
 
   // No header row if first cell looks like a URL and there are no known header names
   if (!hasUrlHeader && !hasLabelHeader && looksLikeUrl(firstCell)) {
@@ -95,7 +128,9 @@ export function detectColumns(firstRow: string[], _secondRow?: string[]): Detect
 
   const headers = firstRow.map((h, idx) => h.trim() || `Column ${idx + 1}`);
   const urlIdx = firstRow.findIndex((h) => URL_HEADER_NAMES.has(h.trim().toLowerCase()));
-  const labelIdx = firstRow.findIndex((h) => LABEL_HEADER_NAMES.has(h.trim().toLowerCase()));
+  const labelIdx = firstRow.findIndex(
+    (h) => !isModelOutputColumn(h) && LABEL_HEADER_NAMES.has(h.trim().toLowerCase())
+  );
 
   return {
     hasHeader: true,
