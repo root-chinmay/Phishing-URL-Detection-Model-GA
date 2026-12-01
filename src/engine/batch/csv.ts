@@ -1,0 +1,160 @@
+/**
+ * Pure RFC-4180 CSV parser & writer with delimiter detection and Excel formula-injection guard.
+ * Zero DOM or React dependencies.
+ */
+
+export const RESULTS_CSV_COLUMNS = [
+  'url',
+  'original_label',
+  'predicted_phishing_percent',
+  'predicted_class',
+  'outcome_strict',
+  'outcome_cautious',
+  'confidence',
+  'domain',
+  'impersonated_brand',
+  'top_reasons',
+  'is_shortener',
+  'shortener_resolution',
+  'effective_url',
+  'original_label_raw',
+  'row_number',
+  'error',
+  'detector_version'
+] as const;
+
+export function detectDelimiter(firstLine: string): ',' | ';' | '\t' {
+  let inQuotes = false;
+  let hasComma = false;
+  let hasSemicolon = false;
+  let hasTab = false;
+
+  for (let i = 0; i < firstLine.length; i++) {
+    const ch = firstLine[i];
+    if (ch === '"') {
+      if (inQuotes && firstLine[i + 1] === '"') {
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (!inQuotes) {
+      if (ch === ',') hasComma = true;
+      else if (ch === ';') hasSemicolon = true;
+      else if (ch === '\t') hasTab = true;
+    }
+  }
+
+  if (hasComma) return ',';
+  if (hasTab) return '\t';
+  if (hasSemicolon) return ';';
+  return ',';
+}
+
+function extractFirstLine(text: string): string {
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      if (inQuotes && text[i + 1] === '"') {
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (!inQuotes && (ch === '\n' || ch === '\r')) {
+      return text.slice(0, i);
+    }
+  }
+  return text;
+}
+
+export function parseCsv(rawText: string): string[][] {
+  // Strip optional UTF-8 BOM
+  const text = rawText.charCodeAt(0) === 0xfeff ? rawText.slice(1) : rawText;
+  if (!text) return [];
+
+  const firstLine = extractFirstLine(text);
+  const delimiter = detectDelimiter(firstLine);
+
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+  let fieldWasQuoted = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"' && field.length === 0) {
+      inQuotes = true;
+      fieldWasQuoted = true;
+    } else if (ch === delimiter) {
+      row.push(field);
+      field = '';
+      fieldWasQuoted = false;
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && text[i + 1] === '\n') {
+        i++;
+      }
+      row.push(field);
+      // Skip completely empty lines (no delimiter, no quotes, empty cell)
+      if (!(row.length === 1 && row[0] === '' && !fieldWasQuoted)) {
+        rows.push(row);
+      }
+      row = [];
+      field = '';
+      fieldWasQuoted = false;
+    } else {
+      field += ch;
+    }
+  }
+
+  // Flush final row if there is trailing data or a trailing delimiter/quote
+  if (field.length > 0 || row.length > 0 || fieldWasQuoted) {
+    row.push(field);
+    if (!(row.length === 1 && row[0] === '' && !fieldWasQuoted)) {
+      rows.push(row);
+    }
+  }
+
+  return rows;
+}
+
+export function escapeCsvCell(value: unknown): string {
+  let str = value === null || value === undefined ? '' : String(value);
+
+  // Guard against Excel / spreadsheet formula injection
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function toCsv(
+  rows: ReadonlyArray<Record<string, unknown>>,
+  columns: ReadonlyArray<string>
+): string {
+  const headerLine = columns.map((col) => escapeCsvCell(col)).join(',');
+  const dataLines = rows.map((row) =>
+    columns.map((col) => escapeCsvCell(row[col])).join(',')
+  );
+  // UTF-8 BOM + CRLF line endings per spec
+  return '\uFEFF' + [headerLine, ...dataLines].join('\r\n') + '\r\n';
+}

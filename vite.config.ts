@@ -1,9 +1,20 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import { execSync } from 'node:child_process';
 import path from 'path';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vite';
 import { resolveRedirectChainNode } from './src/server/urlResolver';
+
+function resolveGitCommit(): string {
+  const vercelSha = process.env.VERCEL_GIT_COMMIT_SHA;
+  if (vercelSha) return vercelSha.slice(0, 7);
+  try {
+    return execSync('git rev-parse --short HEAD', { encoding: 'utf8' }).trim() || 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
 
 function urlResolverMiddlewarePlugin(): Plugin {
   const attachMiddleware = (middlewares: any) => {
@@ -60,7 +71,11 @@ function urlResolverMiddlewarePlugin(): Plugin {
 }
 
 export default defineConfig(() => {
+  const commit = resolveGitCommit();
   return {
+    define: {
+      __GIT_COMMIT__: JSON.stringify(commit),
+    },
     plugins: [react(), tailwindcss(), urlResolverMiddlewarePlugin()],
     resolve: {
       alias: {

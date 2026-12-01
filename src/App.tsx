@@ -8,12 +8,13 @@ import { Header } from './components/Header';
 import { ScannerPanel } from './components/ScannerPanel';
 import { AdversarialLab } from './components/AdversarialLab';
 import { BenchmarkReports } from './components/BenchmarkReports';
+import { BatchTestPanel } from './components/BatchTestPanel';
 import { QRQuishingModal } from './components/QRQuishingModal';
 import { MobileSimulatorModal } from './components/MobileSimulatorModal';
 import { Shield } from 'lucide-react';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'scanner' | 'benchmarks' | 'adversarial'>('scanner');
+  const [activeTab, setActiveTab] = useState<'scanner' | 'benchmarks' | 'adversarial' | 'batch'>('scanner');
   const [isQRModalOpen, setIsQRModalOpen] = useState(false);
   const [isMobileSimOpen, setIsMobileSimOpen] = useState(false);
   const [adversarialTargetUrl, setAdversarialTargetUrl] = useState("http://paypa1-account-verification-alert.com/login.php?cmd=verify");
@@ -52,6 +53,10 @@ export default function App() {
 
         {activeTab === 'benchmarks' && (
           <BenchmarkReports />
+        )}
+
+        {activeTab === 'batch' && (
+          <BatchTestPanel />
         )}
       </main>
 

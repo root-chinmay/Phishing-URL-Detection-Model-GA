@@ -1,10 +1,10 @@
 import React from 'react';
-import { Shield, Smartphone } from 'lucide-react';
+import { FileSpreadsheet, Shield, Smartphone } from 'lucide-react';
 
 interface HeaderProps {
   onOpenMobileSim: () => void;
-  activeTab: 'scanner' | 'benchmarks' | 'adversarial';
-  setActiveTab: (tab: 'scanner' | 'benchmarks' | 'adversarial') => void;
+  activeTab: 'scanner' | 'benchmarks' | 'adversarial' | 'batch';
+  setActiveTab: (tab: 'scanner' | 'benchmarks' | 'adversarial' | 'batch') => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -62,6 +62,17 @@ export const Header: React.FC<HeaderProps> = ({
               }`}
             >
               Research Benchmarks & Gaps
+            </button>
+            <button
+              onClick={() => setActiveTab('batch')}
+              className={`px-4 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center space-x-1.5 ${
+                activeTab === 'batch'
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Batch Test</span>
             </button>
           </div>
 

@@ -1,0 +1,7 @@
+url,label
+https://www.google.com/,benign
+https://www.rmit.edu.au/,0
+http://paypa1-account-verification-alert.com/login.php?cmd=verify,phishing
+http://192.168.1.100/admin/secure_login.php?dest=dashboard,1
+"https://example.com/search?q=a,b",Legitimate
+,benign
