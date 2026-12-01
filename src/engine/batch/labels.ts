@@ -10,7 +10,8 @@ const BENIGN_VALUES = new Set([
   'good',
   'clean',
   'ham',
-  'negative'
+  'negative',
+  'normal'
 ]);
 
 const PHISHING_VALUES = new Set([

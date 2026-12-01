@@ -104,13 +104,18 @@ await runCheck('AT-2 Labels', () => {
   assert.equal(normaliseLabel('Legitimate'), 'benign');
   assert.equal(normaliseLabel(' benign '), 'benign');
   assert.equal(normaliseLabel('beningn'), 'benign');
+  assert.equal(normaliseLabel('normal'), 'benign');
+  assert.equal(normaliseLabel('NORMAL'), 'benign');
+  assert.equal(normaliseLabel(' normal '), 'benign');
 
   assert.equal(normaliseLabel('1'), 'phishing');
+  assert.equal(normaliseLabel('phishing'), 'phishing');
   assert.equal(normaliseLabel('PHISHING'), 'phishing');
   assert.equal(normaliseLabel('malicious'), 'phishing');
 
   assert.equal(normaliseLabel(''), 'unknown');
   assert.equal(normaliseLabel('maybe'), 'unknown');
+  assert.equal(normaliseLabel('unknown_label'), 'unknown');
 });
 
 await runCheck('AT-3 Metrics on hand-made array', () => {
