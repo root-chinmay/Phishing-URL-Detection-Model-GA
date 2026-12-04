@@ -12,13 +12,13 @@ A rigorous forensic audit of the provided URL threat research dataset was conduc
 
 | Audit Parameter | Measured Empirical Value | Research Interpretation |
 |---|---|---|
-| **Raw Records Ingested** | **116,600** | Full source dataset |
-| **Clean Deduplicated Records** | **114,902** | Exact duplicate URLs removed after canonicalization |
+| **Raw Records Ingested** | **349,195** | Full source dataset |
+| **Clean Deduplicated Records** | **347,497** | Exact duplicate URLs removed after canonicalization |
 | **Duplicates Eliminated** | **1,698** | Duplicate instances purged |
-| **Benign URLs (Class 0)** | **98,533** (85.75%) | Legitimate web infrastructure |
-| **Phishing / Malicious URLs (Class 1)** | **16,369** (14.25%) | Phishing campaigns, credential theft, lookalikes |
-| **Class Imbalance Ratio** | **6.02 : 1** | Realistic real-world imbalance; handled via class-weighted loss |
-| **Unique Registered Domains** | **71,758** | Distinct base domains for domain-disjoint splitting |
+| **Benign URLs (Class 0)** | **231,013** (66.48%) | Legitimate web infrastructure |
+| **Phishing / Malicious URLs (Class 1)** | **116,484** (33.52%) | Phishing campaigns, credential theft, lookalikes |
+| **Class Imbalance Ratio** | **1.98 : 1** | Realistic real-world imbalance; handled via class-weighted loss |
+| **Unique Registered Domains** | **223,193** | Distinct base domains for domain-disjoint splitting |
 | **Missing / Null Values** | **0** across all 26 columns | No imputation artifacts needed |
 
 ![Class & Entropy Distribution](label_distribution.png)
@@ -74,21 +74,21 @@ Feature leakage occurs when an engineered feature incorporates information from 
 
 | Analyzed Feature | Correlation with Target (r) | Leakage Risk Level |
 |---|---|---|
-| `digit_ratio` | `+0.5191` | High Correlation |
-| `entropy` | `+0.5130` | High Correlation |
-| `is_https` | `+0.3997` | High Correlation |
-| `spec_ratio` | `-0.3841` | High Correlation |
-| `digit_cnt` | `+0.3303` | Moderate/Low |
-| `url_len` | `+0.3240` | Moderate/Low |
-| `letter_cnt` | `+0.3009` | Moderate/Low |
-| `eq_cnt` | `+0.2622` | Moderate/Low |
-| `path_len` | `+0.2489` | Moderate/Low |
-| `dash_cnt` | `+0.2484` | Moderate/Low |
-| `qm_cnt` | `+0.2275` | Moderate/Low |
-| `amp_cnt` | `+0.2264` | Moderate/Low |
-| `special_cnt` | `+0.2035` | Moderate/Low |
-| `slash_cnt` | `+0.1740` | Moderate/Low |
-| `query_len` | `+0.1655` | Moderate/Low |
+| `digit_ratio` | `+0.4605` | High Correlation |
+| `entropy` | `+0.4357` | High Correlation |
+| `dom_len` | `+0.3161` | Moderate/Low |
+| `spec_ratio` | `-0.2693` | Moderate/Low |
+| `slash_cnt` | `+0.2685` | Moderate/Low |
+| `url_len` | `+0.2427` | Moderate/Low |
+| `letter_ratio` | `-0.2317` | Moderate/Low |
+| `letter_cnt` | `+0.2291` | Moderate/Low |
+| `digit_cnt` | `+0.2023` | Moderate/Low |
+| `special_cnt` | `+0.2017` | Moderate/Low |
+| `dash_cnt` | `+0.2008` | Moderate/Low |
+| `is_https` | `-0.1746` | Moderate/Low |
+| `qm_cnt` | `+0.1723` | Moderate/Low |
+| `path_len` | `+0.1704` | Moderate/Low |
+| `query_len` | `+0.1147` | Moderate/Low |
 
 **Leakage Verdict**: 
 - Maximum absolute correlation observed is well below 0.90, confirming **no direct target leakage** exists in the feature set.
@@ -102,11 +102,11 @@ Outlier analysis assesses long-tail structural variance in URL length, domain le
 
 | Feature | Q1 (25%) | Median | Q3 (75%) | Normal IQR Range [Q1-1.5*IQR, Q3+1.5*IQR] | Outliers Count (%) |
 |---|---|---|---|---|---|
-| `url_len` | `22.0` | `27.0` | `34.0` | `4.0 to 52.0` | `9,125` (7.94%) |
-| `dom_len` | `9.0` | `11.0` | `16.0` | `-1.5 to 26.5` | `1,974` (1.72%) |
-| `entropy` | `3.6425` | `3.8314` | `4.0272` | `3.0655 to 4.6042` | `4,066` (3.54%) |
-| `path_len` | `1.0` | `1.0` | `4.0` | `-3.5 to 8.5` | `20,480` (17.82%) |
-| `query_len` | `0.0` | `0.0` | `0.0` | `0.0 to 0.0` | `4,392` (3.82%) |
+| `url_len` | `24.0` | `28.0` | `34.0` | `9.0 to 49.0` | `33,933` (9.76%) |
+| `dom_len` | `13.0` | `17.0` | `22.0` | `-0.5 to 35.5` | `15,109` (4.35%) |
+| `entropy` | `3.7229` | `3.8963` | `4.0778` | `3.1905 to 4.6102` | `16,952` (4.88%) |
+| `path_len` | `0.0` | `0.0` | `1.0` | `-1.5 to 2.5` | `59,372` (17.09%) |
+| `query_len` | `0.0` | `0.0` | `0.0` | `0.0 to 0.0` | `10,428` (3.0%) |
 
 ---
 

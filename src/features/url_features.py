@@ -123,6 +123,51 @@ def extract_url_vector(url: str, brand_reference: list = None) -> list:
     return [float(feats[name]) for name in FEATURE_NAMES]
 
 
+EXTENDED_FEATURE_NAMES = FEATURE_NAMES + [
+    "is_https",
+    "has_www_prefix",
+    "letter_ratio",
+    "digit_ratio",
+    "special_char_ratio",
+    "max_path_token_entropy",
+    "has_encoded_payload",
+    "consonant_cluster_anomaly",
+    "max_consecutive_digits",
+    "has_double_extension_or_script",
+    "is_executable_drop",
+    "char_ngram_phishing_score",
+    "vowel_ratio"
+]
+
+
+def extract_extended_url_vector(url: str, brand_reference: list = None) -> list:
+    """Extract 41-dimensional extended lexical + structural + obfuscation feature vector."""
+    clean_url = (url or "").strip()
+    base_vec = extract_url_vector(clean_url, brand_reference)
+    adv = extract_advanced_url_features(clean_url)
+    ulen = max(len(clean_url), 1)
+    letter_cnt = sum(c.isalpha() for c in clean_url)
+    digit_cnt = sum(c.isdigit() for c in clean_url)
+    special_cnt = ulen - letter_cnt - digit_cnt
+    is_https = 1.0 if clean_url.lower().startswith("https://") else 0.0
+    has_www = 1.0 if "://www." in clean_url.lower() else 0.0
+    return base_vec + [
+        is_https,
+        has_www,
+        letter_cnt / ulen,
+        digit_cnt / ulen,
+        special_cnt / ulen,
+        float(adv["max_path_token_entropy"]),
+        float(adv["has_encoded_payload"]),
+        float(adv["consonant_cluster_anomaly"]),
+        float(adv["max_consecutive_digits"]),
+        float(adv["has_double_extension_or_script"]),
+        float(adv["is_executable_drop"]),
+        float(adv["char_ngram_phishing_score"]),
+        float(adv["vowel_ratio"]),
+    ]
+
+
 PHISHING_NGRAM_TOKENS = [
     "-login", "login-", "-verify", "verify-", "-secure", "secure-", "auth-",
     "-auth", "account-", "-account", "update-", "-update", ".com-", ".net-",

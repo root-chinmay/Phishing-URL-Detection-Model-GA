@@ -1,7 +1,7 @@
 {
   "dataset_filename": "dataset.csv",
-  "total_raw_records": 116600,
-  "total_unique_records": 114902,
+  "total_raw_records": 349195,
+  "total_unique_records": 347497,
   "duplicate_records_removed": 1698,
   "number_of_columns": 26,
   "column_names": [
@@ -89,43 +89,43 @@
     "label": 0
   },
   "class_distribution": {
-    "benign_count_0": 98533,
-    "malicious_count_1": 16369,
-    "benign_percentage": 85.75,
-    "malicious_percentage": 14.25,
-    "imbalance_ratio": "6.02 : 1"
+    "benign_count_0": 231013,
+    "malicious_count_1": 116484,
+    "benign_percentage": 66.48,
+    "malicious_percentage": 33.52,
+    "imbalance_ratio": "1.98 : 1"
   },
   "scheme_statistics": {
-    "https_count": 49373,
-    "http_count": 65529
+    "https_count": 230168,
+    "http_count": 117329
   },
   "domain_diversity": {
-    "unique_registered_domains": 71758,
-    "domain_to_url_ratio": 0.6245
+    "unique_registered_domains": 223193,
+    "domain_to_url_ratio": 0.6423
   },
   "feature_correlations_with_target": {
-    "url_len": 0.324,
-    "dom_len": -0.082,
-    "is_ip": 0.0121,
-    "tld_len": -0.1178,
-    "subdom_cnt": -0.1001,
-    "letter_cnt": 0.3009,
-    "digit_cnt": 0.3303,
-    "special_cnt": 0.2035,
-    "eq_cnt": 0.2622,
-    "qm_cnt": 0.2275,
-    "amp_cnt": 0.2264,
-    "dot_cnt": -0.1197,
-    "dash_cnt": 0.2484,
-    "under_cnt": 0.1409,
-    "letter_ratio": -0.0759,
-    "digit_ratio": 0.5191,
-    "spec_ratio": -0.3841,
-    "is_https": 0.3997,
-    "slash_cnt": 0.174,
-    "entropy": 0.513,
-    "path_len": 0.2489,
-    "query_len": 0.1655
+    "url_len": 0.2427,
+    "dom_len": 0.3161,
+    "is_ip": 0.0598,
+    "tld_len": -0.0856,
+    "subdom_cnt": 0.0604,
+    "letter_cnt": 0.2291,
+    "digit_cnt": 0.2023,
+    "special_cnt": 0.2017,
+    "eq_cnt": 0.0977,
+    "qm_cnt": 0.1723,
+    "amp_cnt": 0.0531,
+    "dot_cnt": 0.0833,
+    "dash_cnt": 0.2008,
+    "under_cnt": 0.0799,
+    "letter_ratio": -0.2317,
+    "digit_ratio": 0.4605,
+    "spec_ratio": -0.2693,
+    "is_https": -0.1746,
+    "slash_cnt": 0.2685,
+    "entropy": 0.4357,
+    "path_len": 0.1704,
+    "query_len": 0.1147
   },
   "feature_leakage_assessment": {
     "leakage_detected": false,
@@ -135,44 +135,44 @@
   },
   "outlier_analysis": {
     "url_len": {
-      "q25": 22.0,
-      "median": 27.0,
+      "q25": 24.0,
+      "median": 28.0,
       "q75": 34.0,
-      "iqr": 12.0,
-      "lower_bound": 4.0,
-      "upper_bound": 52.0,
-      "outliers_count": 9125,
-      "outlier_percentage": 7.94
+      "iqr": 10.0,
+      "lower_bound": 9.0,
+      "upper_bound": 49.0,
+      "outliers_count": 33933,
+      "outlier_percentage": 9.76
     },
     "dom_len": {
-      "q25": 9.0,
-      "median": 11.0,
-      "q75": 16.0,
-      "iqr": 7.0,
-      "lower_bound": -1.5,
-      "upper_bound": 26.5,
-      "outliers_count": 1974,
-      "outlier_percentage": 1.72
+      "q25": 13.0,
+      "median": 17.0,
+      "q75": 22.0,
+      "iqr": 9.0,
+      "lower_bound": -0.5,
+      "upper_bound": 35.5,
+      "outliers_count": 15109,
+      "outlier_percentage": 4.35
     },
     "entropy": {
-      "q25": 3.6425,
-      "median": 3.8314,
-      "q75": 4.0272,
-      "iqr": 0.3847,
-      "lower_bound": 3.0655,
-      "upper_bound": 4.6042,
-      "outliers_count": 4066,
-      "outlier_percentage": 3.54
+      "q25": 3.7229,
+      "median": 3.8963,
+      "q75": 4.0778,
+      "iqr": 0.3549,
+      "lower_bound": 3.1905,
+      "upper_bound": 4.6102,
+      "outliers_count": 16952,
+      "outlier_percentage": 4.88
     },
     "path_len": {
-      "q25": 1.0,
-      "median": 1.0,
-      "q75": 4.0,
-      "iqr": 3.0,
-      "lower_bound": -3.5,
-      "upper_bound": 8.5,
-      "outliers_count": 20480,
-      "outlier_percentage": 17.82
+      "q25": 0.0,
+      "median": 0.0,
+      "q75": 1.0,
+      "iqr": 1.0,
+      "lower_bound": -1.5,
+      "upper_bound": 2.5,
+      "outliers_count": 59372,
+      "outlier_percentage": 17.09
     },
     "query_len": {
       "q25": 0.0,
@@ -181,8 +181,8 @@
       "iqr": 0.0,
       "lower_bound": 0.0,
       "upper_bound": 0.0,
-      "outliers_count": 4392,
-      "outlier_percentage": 3.82
+      "outliers_count": 10428,
+      "outlier_percentage": 3.0
     }
   }
 }

@@ -3,8 +3,12 @@ import os
 import re
 from difflib import SequenceMatcher
 
+_BRAND_CACHE: dict[str, list] = {}
+
 def load_brand_reference(config_path: str = "config/brand_domains.json") -> list:
-    """Load configurable brand domains dictionary."""
+    """Load configurable brand domains dictionary (cached per path)."""
+    if config_path in _BRAND_CACHE:
+        return _BRAND_CACHE[config_path]
     if not os.path.exists(config_path):
         # Fallback defaults if path differs
         return [
@@ -19,7 +23,9 @@ def load_brand_reference(config_path: str = "config/brand_domains.json") -> list
     try:
         with open(config_path, "r", encoding="utf-8") as f:
             data = json.load(f)
-            return data.get("brands", [])
+            brands = data.get("brands", [])
+            _BRAND_CACHE[config_path] = brands
+            return brands
     except Exception:
         return []
 

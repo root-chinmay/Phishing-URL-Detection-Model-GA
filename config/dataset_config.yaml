@@ -1,6 +1,9 @@
 # MobiURL-Guard Dataset Configuration
 dataset:
   raw_path: "data/raw/dataset.csv"
+  sources:
+    - "MobiURL-Guard base corpus (117,600 URLs, label: 0=benign, 1=malicious)"
+    - "PhiUSIIL Phishing URL Dataset (235,795 URLs, label inverted from 1=legitimate/0=phishing to 0=benign/1=malicious)"
   benchmark_path: "data/processed/benchmark_urls.csv"
   synthetic_path: "data/synthetic_test/synthetic_urls.csv"
   url_column: "url"

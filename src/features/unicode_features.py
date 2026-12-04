@@ -15,6 +15,8 @@ def is_punycode(domain: str) -> bool:
 
 def detect_mixed_scripts(text: str) -> bool:
     """Detect presence of mixed Latin and non-Latin scripts (e.g. Cyrillic + Latin)."""
+    if text.isascii():
+        return False
     scripts = set()
     for char in text:
         if not char.isalpha():
@@ -39,6 +41,8 @@ def detect_mixed_scripts(text: str) -> bool:
 
 def count_homoglyphs(text: str) -> int:
     """Count number of known confusable homoglyphic characters."""
+    if text.isascii():
+        return 0
     count = 0
     for char in text:
         if char in CONFUSABLE_MAP:

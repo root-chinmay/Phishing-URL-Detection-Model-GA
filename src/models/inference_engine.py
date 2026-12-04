@@ -1,5 +1,6 @@
 import os
 import json
+import pickle
 import time
 import numpy as np
 from src.features.url_features import (
@@ -35,11 +36,18 @@ class URLThreatDetectionInferenceEngine:
     OOD detection, safe shortener destination resolution, advanced obfuscation analysis,
     and localized explainability.
     """
-    def __init__(self, model_path: str = "models/exported/student_model.json", q_hat: float = 0.62):
+    def __init__(
+        self,
+        model_path: str = "models/exported/student_model.json",
+        char_model_path: str = "models/exported/char_ngram_model.pkl",
+        q_hat: float = 0.62,
+    ):
         self.model_path = model_path
+        self.char_model_path = char_model_path
         self.q_hat = q_hat
-        self.version = "1.1.0"
+        self.version = "1.2.0"
         self.interpreter = None
+        self.char_ngram_model = None
         self._load_model()
 
     def _load_model(self):
@@ -48,14 +56,20 @@ class URLThreatDetectionInferenceEngine:
         else:
             # Fallback rules-assisted inference if json not yet compiled
             self.interpreter = None
+        if self.char_model_path and os.path.exists(self.char_model_path):
+            try:
+                with open(self.char_model_path, "rb") as f:
+                    self.char_ngram_model = pickle.load(f)
+            except Exception:
+                self.char_ngram_model = None
 
     def _score_single_url(self, target_url: str) -> tuple[float, dict]:
         """Compute base ML probability + feature dictionary for a canonical target URL."""
-        feat_vector = extract_url_vector(target_url)
         feat_dict = extract_url_feature_dict(target_url)
+        feat_vector = [float(feat_dict[name]) for name in FEATURE_NAMES]
 
         if self.interpreter is not None:
-            raw_prob = self.interpreter.predict_proba_single(feat_vector)
+            tree_prob = self.interpreter.predict_proba_single(feat_vector)
         else:
             score = 0.05
             if feat_dict.get("brand_impersonation_flag"):
@@ -72,7 +86,15 @@ class URLThreatDetectionInferenceEngine:
                 score += 0.20
             if feat_dict.get("entropy_url", 0) >= 4.2:
                 score += 0.15
-            raw_prob = min(max(score, 0.01), 0.99)
+            tree_prob = min(max(score, 0.01), 0.99)
+
+        if self.char_ngram_model is not None:
+            vec = self.char_ngram_model["vectorizer"]
+            clf = self.char_ngram_model["classifier"]
+            char_prob = float(clf.predict_proba(vec.transform([target_url]))[0, 1])
+            raw_prob = 0.78 * char_prob + 0.22 * float(tree_prob)
+        else:
+            raw_prob = float(tree_prob)
 
         return float(raw_prob), feat_dict
 

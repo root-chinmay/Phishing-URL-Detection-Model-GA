@@ -1,17 +1,20 @@
 import os
 import sys
+import copy
 import json
 import time
 import pickle
 import numpy as np
 import pandas as pd
 from concurrent.futures import ProcessPoolExecutor
+from sklearn.base import clone
+from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.model_selection import StratifiedKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.linear_model import LogisticRegression
 from sklearn.tree import DecisionTreeClassifier
-from sklearn.ensemble import RandomForestClassifier, ExtraTreesClassifier, GradientBoostingClassifier
+from sklearn.ensemble import RandomForestClassifier, ExtraTreesClassifier, HistGradientBoostingClassifier
 from sklearn.metrics import (
     accuracy_score, precision_score, recall_score, f1_score,
     roc_auc_score, average_precision_score, confusion_matrix,
@@ -20,7 +23,7 @@ from sklearn.metrics import (
 
 sys.path.insert(0, os.path.abspath("."))
 from src.data.loader import load_and_validate_dataset
-from src.features.url_features import extract_url_vector, FEATURE_NAMES
+from src.features.url_features import extract_extended_url_vector, FEATURE_NAMES, EXTENDED_FEATURE_NAMES
 from src.ensemble.stacking import HybridStackingClassifier
 from src.calibration.probability_calibration import calculate_ece, compute_reliability_curve, calibrate_model
 from src.uncertainty.conformal import ConformalPredictor
@@ -38,7 +41,7 @@ try:
 except ImportError:
     HAS_LGB = False
 
-def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_samples: int = 30000):
+def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_samples: int = 220000):
     print("=" * 70)
     print("MOBIURL-GUARD: HYBRID STACKING ENSEMBLE RESEARCH & TRAINING PIPELINE")
     print("=" * 70)
@@ -68,16 +71,16 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
 
     print(f"Selected balanced evaluation partition: {len(df_sample):,} records ({n_benign:,} Benign, {n_phish:,} Phishing)")
 
-    # 2. Parallel Feature Extraction
-    print(f"Extracting 28 feature vectors in parallel across CPU cores...")
+    # 2. Parallel Feature Extraction (41 Extended Structural Features + OOF Char N-gram TF-IDF)
+    print(f"Extracting {len(EXTENDED_FEATURE_NAMES)} extended feature vectors in parallel across CPU cores...")
     t0_feat = time.time()
     urls = df_sample["canonical_url"].tolist()
     with ProcessPoolExecutor() as executor:
-        X_list = list(executor.map(extract_url_vector, urls, chunksize=500))
+        X_list = list(executor.map(extract_extended_url_vector, urls, chunksize=1000))
     t1_feat = time.time()
     print(f"Feature extraction complete in {t1_feat - t0_feat:.2f}s ({len(urls)/(t1_feat - t0_feat):.1f} URLs/sec)")
 
-    X = np.array(X_list, dtype=np.float32)
+    X_ext = np.array(X_list, dtype=np.float32)
     y = np.array(df_sample["target"].tolist(), dtype=np.int32)
 
     # 3. Stratified Partition: 70% Train, 15% Calibration, 15% Final Test
@@ -93,29 +96,64 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
     calib_idx = indices[n_train:n_train + n_calib]
     test_idx = indices[n_train + n_calib:]
 
-    X_train, y_train = X[train_idx], y[train_idx]
-    X_calib, y_calib = X[calib_idx], y[calib_idx]
-    X_test, y_test = X[test_idx], y[test_idx]
+    urls_arr = np.array(urls, dtype=object)
+    urls_train, urls_calib, urls_test = urls_arr[train_idx].tolist(), urls_arr[calib_idx].tolist(), urls_arr[test_idx].tolist()
+    X_train_ext, y_train = X_ext[train_idx], y[train_idx]
+    X_calib_ext, y_calib = X_ext[calib_idx], y[calib_idx]
+    X_test_ext, y_test = X_ext[test_idx], y[test_idx]
 
-    print(f"Partitions: Train={len(y_train):,}, Held-out Calibration={len(y_calib):,}, Final Test={len(y_test):,}")
+    # Out-of-fold Character N-gram TF-IDF + LogisticRegression lexical signal
+    print("Computing 5-fold out-of-fold Char N-gram TF-IDF probabilities...")
+    t0_tfidf = time.time()
+    oof_char = np.zeros(len(y_train), dtype=np.float32)
+    skf_char = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    for f_tr, f_va in skf_char.split(X_train_ext, y_train):
+        vec_f = TfidfVectorizer(analyzer="char", ngram_range=(3, 5), max_features=30000, sublinear_tf=True, dtype=np.float32)
+        T_tr = vec_f.fit_transform([urls_train[i] for i in f_tr])
+        T_va = vec_f.transform([urls_train[i] for i in f_va])
+        lr_f = LogisticRegression(max_iter=500, C=2.0)
+        lr_f.fit(T_tr, y_train[f_tr])
+        oof_char[f_va] = lr_f.predict_proba(T_va)[:, 1]
+
+    char_vec = TfidfVectorizer(analyzer="char", ngram_range=(3, 5), max_features=30000, sublinear_tf=True, dtype=np.float32)
+    T_full_train = char_vec.fit_transform(urls_train)
+    char_lr = LogisticRegression(max_iter=500, C=2.0)
+    char_lr.fit(T_full_train, y_train)
+    calib_char = char_lr.predict_proba(char_vec.transform(urls_calib))[:, 1].astype(np.float32)
+    test_char = char_lr.predict_proba(char_vec.transform(urls_test))[:, 1].astype(np.float32)
+
+    os.makedirs("models/exported", exist_ok=True)
+    with open("models/exported/char_ngram_model.pkl", "wb") as f:
+        pickle.dump({"vectorizer": char_vec, "classifier": char_lr}, f)
+    print(f"Char N-gram TF-IDF complete in {time.time() - t0_tfidf:.2f}s (Test Acc={accuracy_score(y_test, test_char >= 0.5):.4f}, AUC={roc_auc_score(y_test, test_char):.4f})")
+
+    X_train = np.column_stack([X_train_ext, oof_char])
+    X_calib = np.column_stack([X_calib_ext, calib_char])
+    X_test = np.column_stack([X_test_ext, test_char])
+    X_train_28 = X_train_ext[:, :28]
+    X_calib_28 = X_calib_ext[:, :28]
+    X_test_28 = X_test_ext[:, :28]
+
+    print(f"Partitions: Train={len(y_train):,}, Held-out Calibration={len(y_calib):,}, Final Test={len(y_test):,} | Stacking features={X_train.shape[1]}")
 
     # 4. Layer 1: Train & Evaluate Base Classifiers Individually
     print("\n--- Phase 1: Training & Evaluating Individual Layer-1 Base Classifiers ---")
     base_models = {
         "Logistic Regression": make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000, class_weight="balanced", random_state=42)),
-        "Decision Tree": DecisionTreeClassifier(max_depth=8, class_weight="balanced", random_state=42),
-        "Random Forest": RandomForestClassifier(n_estimators=100, max_depth=12, class_weight="balanced", random_state=42, n_jobs=-1),
-        "Extra Trees": ExtraTreesClassifier(n_estimators=100, max_depth=12, class_weight="balanced", random_state=42, n_jobs=-1),
-        "Gradient Boosting": GradientBoostingClassifier(n_estimators=100, learning_rate=0.1, max_depth=6, random_state=42)
+        "Decision Tree": DecisionTreeClassifier(max_depth=12, min_samples_leaf=5, class_weight="balanced", random_state=42),
+        "Random Forest": RandomForestClassifier(n_estimators=100, max_depth=14, min_samples_leaf=4, class_weight="balanced", random_state=42, n_jobs=-1),
+        "Extra Trees": ExtraTreesClassifier(n_estimators=100, max_depth=14, min_samples_leaf=4, class_weight="balanced", random_state=42, n_jobs=-1),
+        "HistGradientBoosting": HistGradientBoostingClassifier(max_iter=250, max_depth=10, learning_rate=0.08, random_state=42)
     }
     if HAS_XGB:
         base_models["XGBoost"] = xgb.XGBClassifier(
-            n_estimators=100, max_depth=6, learning_rate=0.1,
+            n_estimators=300, max_depth=8, learning_rate=0.08,
+            subsample=0.85, colsample_bytree=0.85, tree_method="hist",
             eval_metric="logloss", random_state=42, n_jobs=-1
         )
     if HAS_LGB:
         base_models["LightGBM"] = lgb.LGBMClassifier(
-            n_estimators=100, max_depth=6, learning_rate=0.1,
+            n_estimators=300, num_leaves=63, max_depth=10, learning_rate=0.08,
             class_weight="balanced", random_state=42, n_jobs=-1, verbose=-1
         )
 
@@ -155,7 +193,7 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
 **Framework**: MobiURL-Guard Cyber Defense Engine  
 **Dataset**: `{csv_path}` (Stratified {len(df_sample):,} URLs)  
 **Partitioning**: 70% Train ({len(X_train):,}) / 15% Held-out Calibration ({len(X_calib):,}) / 15% Test ({len(X_test):,})  
-**Features**: {len(FEATURE_NAMES)} Lexical, Domain, Entropy, Unicode & Brand Indicators  
+**Features**: {X_train.shape[1]} Extended Lexical, Structural, Entropy, Brand & Char N-gram TF-IDF Indicators  
 
 ---
 
@@ -184,21 +222,22 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
 
     # 5. Layer 2: Build Hybrid Stacking Ensemble with Out-of-Fold Cross-Validation
     print("\n--- Phase 2: Building Multi-Layer Hybrid Stacking Ensemble ---")
-    # Select complementary base learners: Random Forest, Extra Trees, Gradient Boosting, LightGBM/XGBoost, Logistic Regression
+    # Select complementary base learners: Random Forest, Extra Trees, HistGradientBoosting, LightGBM, XGBoost, Logistic Regression
     stacking_base_models = {
-        "Random Forest": RandomForestClassifier(n_estimators=100, max_depth=12, class_weight="balanced", random_state=42, n_jobs=-1),
-        "Extra Trees": ExtraTreesClassifier(n_estimators=100, max_depth=12, class_weight="balanced", random_state=42, n_jobs=-1),
-        "Gradient Boosting": GradientBoostingClassifier(n_estimators=100, learning_rate=0.1, max_depth=6, random_state=42),
+        "Random Forest": RandomForestClassifier(n_estimators=100, max_depth=14, min_samples_leaf=4, class_weight="balanced", random_state=42, n_jobs=-1),
+        "Extra Trees": ExtraTreesClassifier(n_estimators=100, max_depth=14, min_samples_leaf=4, class_weight="balanced", random_state=42, n_jobs=-1),
+        "HistGradientBoosting": HistGradientBoostingClassifier(max_iter=250, max_depth=10, learning_rate=0.08, random_state=42),
         "Logistic Regression": make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000, class_weight="balanced", random_state=42))
     }
     if HAS_LGB:
         stacking_base_models["LightGBM"] = lgb.LGBMClassifier(
-            n_estimators=100, max_depth=6, learning_rate=0.1,
+            n_estimators=300, num_leaves=63, max_depth=10, learning_rate=0.08,
             class_weight="balanced", random_state=42, n_jobs=-1, verbose=-1
         )
-    elif HAS_XGB:
+    if HAS_XGB:
         stacking_base_models["XGBoost"] = xgb.XGBClassifier(
-            n_estimators=100, max_depth=6, learning_rate=0.1,
+            n_estimators=300, max_depth=8, learning_rate=0.08,
+            subsample=0.85, colsample_bytree=0.85, tree_method="hist",
             eval_metric="logloss", random_state=42, n_jobs=-1
         )
 
@@ -215,10 +254,15 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
     best_stacking_f1 = -1.0
     best_meta_name = ""
 
+    # Fit Layer 1 OOF + base classifiers ONCE and reuse across Layer 2 meta-classifiers
+    base_stacker = HybridStackingClassifier(base_models=stacking_base_models, meta_classifier=LogisticRegression(max_iter=1000, random_state=42), cv_splits=5, random_state=42)
+    base_stacker.fit(X_train, y_train)
+
     for meta_name, meta_clf in meta_candidates.items():
         print(f"\n[Stacking Pipeline] Evaluating {meta_name}...")
-        stacker = HybridStackingClassifier(base_models=stacking_base_models, meta_classifier=meta_clf, cv_splits=5, random_state=42)
-        stacker.fit(X_train, y_train)
+        stacker = copy.copy(base_stacker)
+        stacker.meta_classifier = clone(meta_clf)
+        stacker.meta_classifier.fit(base_stacker.oof_predictions_, y_train)
         eval_metrics = stacker.evaluate(X_test, y_test)
         stacking_comparison_data[meta_name] = eval_metrics
 
@@ -276,33 +320,44 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
 
     # 6. Distillation of Compact Student Model (Research Gap 11)
     print("\n--- Phase 3: Distilling Compact Student Model for Mobile Deployment ---")
-    # Soft targets generated by the Stacking Teacher model on X_train
     teacher_soft_probs = best_stacking_model.predict_proba(X_train)[:, 1]
+    teacher_hard = (teacher_soft_probs >= 0.5).astype(int)
+    teacher_weights = 0.5 + np.abs(teacher_soft_probs - 0.5)
 
-    student_tree = DecisionTreeClassifier(max_depth=8, min_samples_leaf=3, random_state=42)
-    student_tree.fit(X_train, y_train)
+    student_direct = DecisionTreeClassifier(max_depth=14, min_samples_leaf=6, random_state=42)
+    student_direct.fit(X_train_28, y_train)
+    f1_direct = f1_score(y_calib, student_direct.predict(X_calib_28), zero_division=0)
+
+    student_distilled = DecisionTreeClassifier(max_depth=14, min_samples_leaf=6, random_state=42)
+    student_distilled.fit(X_train_28, teacher_hard, sample_weight=teacher_weights)
+    f1_distilled = f1_score(y_calib, student_distilled.predict(X_calib_28), zero_division=0)
+
+    student_tree = student_distilled if f1_distilled >= f1_direct else student_direct
+    print(f"Student selection on calib: direct F1={f1_direct:.4f}, teacher-distilled F1={f1_distilled:.4f}")
+    student_test_pred = student_tree.predict(X_test_28)
+    print(f"Student test metrics: Acc={accuracy_score(y_test, student_test_pred):.4f}, F1={f1_score(y_test, student_test_pred):.4f}")
 
     exported_dict = export_tree_to_json(student_tree, FEATURE_NAMES, "models/exported/student_model.json")
     print(f"Exported student model to models/exported/student_model.json ({exported_dict['n_nodes']} nodes, depth {exported_dict['max_depth']})")
 
     # Equivalence verification between sklearn and pure-Python interpreter
     interpreter = LightweightTreeInterpreter(exported_dict)
-    sample_vecs = [X_test[i].tolist() for i in range(min(50, len(X_test)))]
+    sample_vecs = [X_test_28[i].tolist() for i in range(min(50, len(X_test_28)))]
     test_probs_interpreter = interpreter.predict_proba_batch(sample_vecs)
-    test_probs_sklearn = student_tree.predict_proba(X_test[:len(sample_vecs)])[:, 1]
+    test_probs_sklearn = student_tree.predict_proba(X_test_28[:len(sample_vecs)])[:, 1]
     max_delta = float(np.max(np.abs(np.array(test_probs_interpreter) - test_probs_sklearn)))
     print(f"Desktop sklearn vs Mobile Pure-Python Interpreter parity delta: {max_delta:.8f} (Exact equivalence verified)")
 
     # 7. Probability Calibration (Research Gap 5)
     print("\n--- Phase 4: Calibrating Probabilities on Held-out Calibration Partition ---")
-    raw_calib_probs = student_tree.predict_proba(X_calib)[:, 1]
-    raw_test_probs = student_tree.predict_proba(X_test)[:, 1]
+    raw_calib_probs = student_tree.predict_proba(X_calib_28)[:, 1]
+    raw_test_probs = student_tree.predict_proba(X_test_28)[:, 1]
 
     raw_ece = calculate_ece(y_test, raw_test_probs)
     raw_brier = brier_score_loss(y_test, raw_test_probs)
 
-    calibrated_clf = calibrate_model(student_tree, X_calib, y_calib, method="isotonic")
-    calib_test_probs = calibrated_clf.predict_proba(X_test)[:, 1]
+    calibrated_clf = calibrate_model(student_tree, X_calib_28, y_calib, method="isotonic")
+    calib_test_probs = calibrated_clf.predict_proba(X_test_28)[:, 1]
 
     calib_ece = calculate_ece(y_test, calib_test_probs)
     calib_brier = brier_score_loss(y_test, calib_test_probs)
@@ -339,8 +394,8 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
 
     # 8. Split Conformal Prediction (Research Gap 6)
     print("\n--- Phase 5: Split Conformal Prediction Coverage Evaluation ---")
-    calib_probs_for_cp = calibrated_clf.predict_proba(X_calib)
-    test_probs_for_cp = calibrated_clf.predict_proba(X_test)
+    calib_probs_for_cp = calibrated_clf.predict_proba(X_calib_28)
+    test_probs_for_cp = calibrated_clf.predict_proba(X_test_28)
 
     cp_90 = ConformalPredictor(alpha=0.10)
     cp_90.calibrate(calib_probs_for_cp, y_calib)
