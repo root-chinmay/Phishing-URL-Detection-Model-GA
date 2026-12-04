@@ -5,6 +5,132 @@
  */
 
 import type { RedirectResolutionResult } from '../server/urlResolver';
+import { STUDENT_TREE_MODEL, WEB_CHAR_NGRAM_MODEL } from './trainedWebModel.ts';
+
+const CHAR_TERM_INDEX: Map<string, number> = (() => {
+  const m = new Map<string, number>();
+  const terms = WEB_CHAR_NGRAM_MODEL.terms;
+  for (let i = 0; i < terms.length; i++) {
+    m.set(terms[i], i);
+  }
+  return m;
+})();
+
+function predictCharNgramProb(url: string): number {
+  const text = url.toLowerCase();
+  const counts = new Map<number, number>();
+  const minN = WEB_CHAR_NGRAM_MODEL.ngram_min;
+  const maxN = WEB_CHAR_NGRAM_MODEL.ngram_max;
+  for (let n = minN; n <= maxN; n++) {
+    for (let i = 0; i <= text.length - n; i++) {
+      const idx = CHAR_TERM_INDEX.get(text.slice(i, i + n));
+      if (idx !== undefined) {
+        counts.set(idx, (counts.get(idx) ?? 0) + 1);
+      }
+    }
+  }
+  if (counts.size === 0) {
+    return 1.0 / (1.0 + Math.exp(-WEB_CHAR_NGRAM_MODEL.intercept));
+  }
+  const idf = WEB_CHAR_NGRAM_MODEL.idf;
+  const weights = WEB_CHAR_NGRAM_MODEL.weights;
+  let normSq = 0.0;
+  let dot = 0.0;
+  for (const [idx, tf] of counts.entries()) {
+    const tfidf = (1.0 + Math.log(tf)) * idf[idx];
+    normSq += tfidf * tfidf;
+    dot += tfidf * weights[idx];
+  }
+  const norm = Math.sqrt(normSq);
+  const logit = WEB_CHAR_NGRAM_MODEL.intercept + (norm > 0 ? dot / norm : 0.0);
+  return 1.0 / (1.0 + Math.exp(-logit));
+}
+
+function hasMixedScripts(text: string): number {
+  let hasLatin = false;
+  let hasNonLatin = false;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122)) {
+      hasLatin = true;
+    } else if (code > 127 && /[A-Za-z\u0400-\u04FF\u0370-\u03FF\u0600-\u06FF\u0590-\u05FF\u0900-\u097F]/.test(text[i])) {
+      hasNonLatin = true;
+    }
+    if (hasLatin && hasNonLatin) return 1;
+  }
+  return 0;
+}
+
+function predictStudentTreeProb(
+  cleanUrl: string,
+  host: string,
+  path: string,
+  queryNoQ: string,
+  numKeywords: number,
+  numSubdomains: number,
+  isIp: boolean,
+  isShortener: boolean,
+  isSuspiciousTld: boolean,
+  entropyUrl: number,
+  isPunycode: boolean,
+  homoglyphsCount: number,
+  brandImpersonating: boolean
+): number {
+  const numDots = (cleanUrl.match(/\./g) || []).length;
+  const numHyphens = (cleanUrl.match(/-/g) || []).length;
+  const numUnderscores = (cleanUrl.match(/_/g) || []).length;
+  const numSlashes = (cleanUrl.match(/\//g) || []).length;
+  const numDigits = (cleanUrl.match(/\d/g) || []).length;
+  let numSpecial = 0;
+  for (let i = 0; i < cleanUrl.length; i++) {
+    const ch = cleanUrl[i];
+    if (!/[a-zA-Z0-9:/._?=&-]/.test(ch)) numSpecial++;
+  }
+  const numParams = queryNoQ ? queryNoQ.split("&").length : 0;
+  const numPercent = (cleanUrl.match(/%/g) || []).length;
+  const hasAt = cleanUrl.includes("@") ? 1 : 0;
+  const hasEq = cleanUrl.includes("=") ? 1 : 0;
+  const pathLower = path.toLowerCase();
+  const hasEmbeddedDomain = [".com", ".net", ".org", ".xyz", ".top"].some(ext => pathLower.includes(ext)) ? 1 : 0;
+
+  const vec = [
+    cleanUrl.length,
+    host.length,
+    path.length,
+    queryNoQ.length,
+    numDots,
+    numHyphens,
+    numUnderscores,
+    numSlashes,
+    numDigits,
+    numSpecial,
+    numKeywords,
+    numSubdomains,
+    numParams,
+    numPercent,
+    hasAt,
+    hasEq,
+    isIp ? 1 : 0,
+    isShortener ? 1 : 0,
+    isSuspiciousTld ? 1 : 0,
+    hasEmbeddedDomain,
+    entropyUrl,
+    calculateEntropy(host),
+    calculateEntropy(path),
+    calculateEntropy(queryNoQ),
+    isPunycode ? 1 : 0,
+    hasMixedScripts(host),
+    homoglyphsCount,
+    brandImpersonating ? 1 : 0
+  ];
+
+  const { feature, threshold, children_left, children_right, leaf_probabilities } = STUDENT_TREE_MODEL;
+  let node = 0;
+  while (children_left[node] !== -1) {
+    node = vec[feature[node]] <= threshold[node] ? children_left[node] : children_right[node];
+  }
+  return leaf_probabilities[node];
+}
 
 export interface BrandEntry {
   name: string;
@@ -450,8 +576,35 @@ export function analyzeUrlClient(
   const brandCheck = detectBrandImpersonation(host, effectiveCanonical);
   const adv = extractAdvancedFeatures(effectiveCanonical, redirectInfo);
 
-  // Calibrated Hybrid Probabilistic Log-Odds Evidence Scoring
-  let logOdds = -3.40;
+  // Match Python URLThreatDetectionInferenceEngine: trained Char N-gram TF-IDF + Distilled Student Tree
+  const schemeEnd = effectiveCanonical.indexOf("://");
+  const afterScheme = schemeEnd >= 0 ? effectiveCanonical.slice(schemeEnd + 3) : effectiveCanonical;
+  const slashIdx = afterScheme.indexOf("/");
+  const qIdx = afterScheme.indexOf("?");
+  const pyPath = slashIdx >= 0
+    ? (qIdx >= 0 && qIdx > slashIdx ? afterScheme.slice(slashIdx, qIdx) : afterScheme.slice(slashIdx))
+    : "";
+  const pyQuery = parsed.search.startsWith("?") ? parsed.search.slice(1) : parsed.search;
+
+  const charMlProb = predictCharNgramProb(effectiveCanonical);
+  const studentTreeProb = predictStudentTreeProb(
+    effectiveCanonical,
+    host,
+    pyPath,
+    pyQuery,
+    numKeywords,
+    numSubdomains,
+    isIp,
+    isEffectiveShortener,
+    isSuspiciousTld,
+    entropy,
+    isPunycode,
+    homoglyphsCount,
+    brandCheck.isImpersonating
+  );
+  const rawMlProb = 0.78 * charMlProb + 0.22 * studentTreeProb;
+  const pBase = Math.min(Math.max(rawMlProb, 0.035), 0.94);
+  let logOdds = Math.log(pBase / (1.0 - pBase));
 
   if (adv.isExecutableDrop) {
     logOdds += 3.6;
@@ -459,19 +612,16 @@ export function analyzeUrlClient(
     if (adv.hasRandomHash) logOdds += 0.7;
   }
   if (brandCheck.isImpersonating) {
-    logOdds += 3.2 * (brandCheck.similarity || 1.0);
+    logOdds += 2.2 * (brandCheck.similarity || 1.0);
   }
   if (isIp) {
-    logOdds += 2.8;
+    logOdds += 1.8;
   }
   if (isPunycode || homoglyphsCount > 0) {
-    logOdds += 2.4 + Math.min(homoglyphsCount * 0.35, 1.0);
+    logOdds += 2.0 + Math.min(homoglyphsCount * 0.35, 1.0);
   }
   if (adv.hasUserinfoAt) {
     logOdds += 2.2;
-  }
-  if (isSuspiciousTld) {
-    logOdds += 1.7;
   }
   if (adv.protocolDowngrade) {
     logOdds += 1.5;
@@ -488,16 +638,8 @@ export function analyzeUrlClient(
   if (adv.consonantClusterAnomaly) {
     logOdds += 0.9;
   }
-  if (numKeywords >= 2) {
-    logOdds += 1.4;
-  } else if (numKeywords === 1 && (isSuspiciousTld || brandCheck.isImpersonating || adv.hasDoubleExtension)) {
-    logOdds += 0.7;
-  }
   if (adv.charNgramScore >= 0.25) {
     logOdds += 1.3 * adv.charNgramScore;
-  }
-  if (numSubdomains >= 3) {
-    logOdds += 0.7;
   }
   if (adv.crossDomainRedirects >= 3 || adv.redirectHopCount >= 4) {
     logOdds += 0.8;
@@ -515,7 +657,9 @@ export function analyzeUrlClient(
   // If shortener was resolved to final destination, evaluate destination directly;
   // If shortener could NOT be resolved, flag opaque/unverified destination risk.
   if ((isInputShortener || isEffectiveShortener) && !shortenerResolved) {
-    logOdds = Math.max(logOdds + 1.1, -0.32);
+    const hasOvertPayloadSignal =
+      adv.isExecutableDrop || brandCheck.isImpersonating || isIp || isPunycode || homoglyphsCount > 0 || adv.hasUserinfoAt;
+    logOdds = hasOvertPayloadSignal ? Math.max(logOdds + 1.1, -0.32) : Math.min(Math.max(logOdds, -0.32), 0.32);
   } else if (isInputShortener && shortenerResolved) {
     if (logOdds > -0.85) {
       logOdds += 0.15;
@@ -708,6 +852,13 @@ export function analyzeUrlClient(
       severity: "medium"
     });
   }
+  if (riskPercentage >= 35.0 && (charMlProb >= 0.55 || topReasons.length === 0)) {
+    topReasons.push({
+      factor: "ml_lexical_ensemble",
+      text: `Trained ML Ensemble Signal: Character n-gram (${(charMlProb * 100).toFixed(1)}%) and distilled decision tree (${(studentTreeProb * 100).toFixed(1)}%) patterns align with phishing URL distributions.`,
+      severity: riskPercentage >= 65.0 ? "high" : "medium"
+    });
+  }
 
   if (riskPercentage < 35.0) {
     if (shortenerResolved && isInputShortener) {
@@ -766,7 +917,7 @@ export function analyzeUrlClient(
       protocol_downgrade: adv.protocolDowngrade,
       impersonated_brand: brandCheck.brand
     },
-    model_version: "1.1.0",
+    model_version: "1.2.0",
     timestamp: new Date().toISOString()
   };
 }
