@@ -1,9 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
   Download,
   FileSpreadsheet,
   Play,
+  Search,
   Square,
   Upload
 } from 'lucide-react';
@@ -27,9 +30,34 @@ import type {
   RuleMetrics
 } from '../engine/batch/types';
 
-const MAX_DATA_ROWS = 20000;
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+const MAX_DATA_ROWS = 500000;
+const MAX_FILE_SIZE_MB = 150;
+const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
+const RESULTS_PAGE_SIZE = 50;
 const numberFmt = new Intl.NumberFormat();
+
+type ResultsTableFilter =
+  | 'all'
+  | 'malicious'
+  | 'uncertain'
+  | 'legitimate'
+  | 'fp_strict'
+  | 'fn_strict'
+  | 'fp_cautious'
+  | 'fn_cautious'
+  | 'errors';
+
+function normaliseWithOptionalInvert(
+  rawLabel: string,
+  invertNumeric: boolean
+): NormalisedLabel {
+  if (invertNumeric) {
+    const trimmed = rawLabel.trim();
+    if (trimmed === '0') return 'phishing';
+    if (trimmed === '1') return 'benign';
+  }
+  return normaliseLabel(rawLabel);
+}
 
 interface ParsedUpload {
   fileName: string;
@@ -77,17 +105,17 @@ const RuleCard: React.FC<{
       <p className="text-[11px] text-slate-400 mt-0.5">{subtitle}</p>
     </div>
 
-    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
       <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
-        <span className="text-[10px] text-slate-400 block">FPR</span>
+        <span className="text-[10px] text-slate-400 block">Accuracy</span>
         <span className="font-mono font-bold text-white">
-          {formatRatioPercent(metrics.fpr)}
+          {formatRatioPercent(metrics.accuracy)}
         </span>
       </div>
       <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
-        <span className="text-[10px] text-slate-400 block">Recall</span>
-        <span className="font-mono font-bold text-white">
-          {formatRatioPercent(metrics.recall)}
+        <span className="text-[10px] text-slate-400 block">F1 Score</span>
+        <span className="font-mono font-bold text-cyan-300">
+          {formatRatioPercent(metrics.f1)}
         </span>
       </div>
       <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
@@ -97,9 +125,21 @@ const RuleCard: React.FC<{
         </span>
       </div>
       <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
-        <span className="text-[10px] text-slate-400 block">F1</span>
+        <span className="text-[10px] text-slate-400 block">Recall (TPR)</span>
         <span className="font-mono font-bold text-white">
-          {formatRatioPercent(metrics.f1)}
+          {formatRatioPercent(metrics.recall)}
+        </span>
+      </div>
+      <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+        <span className="text-[10px] text-slate-400 block">Specificity (TNR)</span>
+        <span className="font-mono font-bold text-white">
+          {formatRatioPercent(metrics.specificity)}
+        </span>
+      </div>
+      <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+        <span className="text-[10px] text-slate-400 block">FPR</span>
+        <span className="font-mono font-bold text-white">
+          {formatRatioPercent(metrics.fpr)}
         </span>
       </div>
     </div>
@@ -138,6 +178,7 @@ export const BatchTestPanel: React.FC = () => {
   const [urlColIndex, setUrlColIndex] = useState<number>(0);
   const [labelColIndex, setLabelColIndex] = useState<number | null>(null);
   const [defaultLabel, setDefaultLabel] = useState<NormalisedLabel>('unknown');
+  const [invertNumericLabels, setInvertNumericLabels] = useState<boolean>(false);
   const [resolveShorteners, setResolveShorteners] = useState<boolean>(false);
 
   const [isRunning, setIsRunning] = useState<boolean>(false);
@@ -146,12 +187,18 @@ export const BatchTestPanel: React.FC = () => {
   const [progress, setProgress] = useState<BatchProgress>({ scored: 0, total: 0 });
   const [results, setResults] = useState<BatchResultRow[] | null>(null);
   const [lastRunShortenerMode, setLastRunShortenerMode] = useState<'on' | 'off'>('off');
+  const [tableQuery, setTableQuery] = useState<string>('');
+  const [tableFilter, setTableFilter] = useState<ResultsTableFilter>('all');
+  const [currentPage, setCurrentPage] = useState<number>(1);
 
   const clearStaleResults = () => {
     if (results !== null) {
       setResults(null);
       setWasCancelled(false);
       setResultsClearedNotice(true);
+      setTableQuery('');
+      setTableFilter('all');
+      setCurrentPage(1);
       setProgress({ scored: 0, total: parsedUpload?.dataRows.length ?? 0 });
     }
   };
@@ -187,7 +234,7 @@ export const BatchTestPanel: React.FC = () => {
       const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
       setParsedUpload(null);
       setFileError(
-        `File size (${sizeMb} MB) exceeds the 10 MB limit. Please upload a CSV with at most ${numberFmt.format(MAX_DATA_ROWS)} rows.`
+        `File size (${sizeMb} MB) exceeds the ${MAX_FILE_SIZE_MB} MB limit. Please upload a CSV with at most ${numberFmt.format(MAX_DATA_ROWS)} rows.`
       );
       return;
     }
@@ -240,6 +287,10 @@ export const BatchTestPanel: React.FC = () => {
     setUrlColIndex(detected.urlColIndex);
     setLabelColIndex(detected.labelColIndex);
     setDefaultLabel('unknown');
+    setInvertNumericLabels(false);
+    setTableQuery('');
+    setTableFilter('all');
+    setCurrentPage(1);
     setProgress({ scored: 0, total: dataRows.length });
   };
 
@@ -264,7 +315,7 @@ export const BatchTestPanel: React.FC = () => {
           rowNumber: idx + 1,
           url: rawUrl,
           originalLabelRaw: rawLabel,
-          originalLabel: normaliseLabel(rawLabel)
+          originalLabel: normaliseWithOptionalInvert(rawLabel, invertNumericLabels)
         };
       }
       return {
@@ -281,15 +332,22 @@ export const BatchTestPanel: React.FC = () => {
     setWasCancelled(false);
     setResultsClearedNotice(false);
     setResults(null);
+    setTableQuery('');
+    setTableFilter('all');
+    setCurrentPage(1);
     setLastRunShortenerMode(resolveShorteners ? 'on' : 'off');
     setProgress({ scored: 0, total: inputRows.length });
+
+    const adaptiveChunkSize =
+      inputRows.length >= 20000 ? 2000 : inputRows.length >= 2000 ? 500 : 200;
 
     try {
       const scored = await runBatch(
         inputRows,
         {
           resolveShorteners,
-          detectorVersion
+          detectorVersion,
+          chunkSize: adaptiveChunkSize
         },
         (p) => setProgress(p),
         controller.signal
@@ -317,6 +375,44 @@ export const BatchTestPanel: React.FC = () => {
     if (!metrics) return 1;
     return Math.max(1, ...metrics.histogram.map((b) => b.count));
   }, [metrics]);
+
+  const unresolvedShortenerCount = useMemo(() => {
+    if (!results) return 0;
+    let count = 0;
+    for (const r of results) {
+      if (r.is_shortener === true && r.shortener_resolution === 'off') count++;
+    }
+    return count;
+  }, [results]);
+
+  const filteredRows = useMemo(() => {
+    if (!results) return [];
+    const q = tableQuery.trim().toLowerCase();
+    return results.filter((r) => {
+      if (tableFilter === 'malicious' && r.predicted_class !== 'malicious') return false;
+      if (tableFilter === 'uncertain' && r.predicted_class !== 'uncertain') return false;
+      if (tableFilter === 'legitimate' && r.predicted_class !== 'legitimate') return false;
+      if (tableFilter === 'fp_strict' && r.outcome_strict !== 'FP') return false;
+      if (tableFilter === 'fn_strict' && r.outcome_strict !== 'FN') return false;
+      if (tableFilter === 'fp_cautious' && r.outcome_cautious !== 'FP') return false;
+      if (tableFilter === 'fn_cautious' && r.outcome_cautious !== 'FN') return false;
+      if (tableFilter === 'errors' && !r.error) return false;
+      if (!q) return true;
+      return (
+        r.url.toLowerCase().includes(q) ||
+        r.domain.toLowerCase().includes(q) ||
+        r.top_reasons.toLowerCase().includes(q) ||
+        r.impersonated_brand.toLowerCase().includes(q)
+      );
+    });
+  }, [results, tableFilter, tableQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / RESULTS_PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const pagedRows = useMemo(() => {
+    const start = (safePage - 1) * RESULTS_PAGE_SIZE;
+    return filteredRows.slice(start, start + RESULTS_PAGE_SIZE);
+  }, [filteredRows, safePage]);
 
   const handleDownloadResults = () => {
     if (!results || !parsedUpload) return;
@@ -356,7 +452,7 @@ export const BatchTestPanel: React.FC = () => {
               <span>Batch URL Test</span>
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Upload a CSV of URLs (up to 20,000 rows) to measure the live detector and export per-URL results and confusion-matrix metrics.
+              Upload a CSV of URLs (up to {numberFmt.format(MAX_DATA_ROWS)} rows, {MAX_FILE_SIZE_MB} MB) to score every URL identically to the live Scanner and inspect per-URL % risk, F1 score, Accuracy, Precision, Recall, and confusion-matrix metrics.
             </p>
           </div>
           <span className="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-300 self-start sm:self-auto">
@@ -400,7 +496,7 @@ export const BatchTestPanel: React.FC = () => {
             Drop a <span className="font-mono text-cyan-300">.csv</span> file here or click to choose a file
           </p>
           <p className="text-[11px] text-slate-500 mt-1">
-            UTF-8 CSV (comma, semicolon, or tab delimited; max 20,000 data rows)
+            UTF-8 CSV (comma, semicolon, or tab delimited; max {MAX_FILE_SIZE_MB} MB / {numberFmt.format(MAX_DATA_ROWS)} data rows)
           </p>
         </div>
 
@@ -539,11 +635,20 @@ export const BatchTestPanel: React.FC = () => {
                     const rawUrl = row[urlColIndex] ?? '';
                     const rawLbl =
                       labelColIndex !== null ? row[labelColIndex] ?? '' : defaultLabel;
+                    const normalisedPreview =
+                      labelColIndex !== null
+                        ? normaliseWithOptionalInvert(rawLbl, invertNumericLabels)
+                        : defaultLabel;
                     return (
                       <tr key={idx} className="bg-slate-950/60">
                         <td className="py-1.5 px-3 text-slate-500">{idx + 1}</td>
                         <td className="py-1.5 px-3 truncate max-w-md">{rawUrl || '(empty)'}</td>
-                        <td className="py-1.5 px-3 text-slate-300">{rawLbl || '(empty)'}</td>
+                        <td className="py-1.5 px-3 text-slate-300">
+                          {rawLbl || '(empty)'}{' '}
+                          <span className="text-[10px] text-slate-500">
+                            &rarr; {normalisedPreview}
+                          </span>
+                        </td>
                       </tr>
                     );
                   })}
@@ -551,22 +656,42 @@ export const BatchTestPanel: React.FC = () => {
               </table>
             </div>
 
-            {/* Shortener resolution toggle */}
-            <label className="flex items-center space-x-2 text-xs text-slate-300 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={resolveShorteners}
-                onChange={(e) => {
-                  setResolveShorteners(e.target.checked);
-                  clearStaleResults();
-                }}
-                disabled={isRunning}
-                className="accent-blue-600 w-4 h-4 rounded"
-              />
-              <span>
-                Resolve short links (slower; matches the live Scanner; depends on network)
-              </span>
-            </label>
+            <div className="space-y-2">
+              {labelColIndex !== null && (
+                <label className="flex items-center space-x-2 text-xs text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={invertNumericLabels}
+                    onChange={(e) => {
+                      setInvertNumericLabels(e.target.checked);
+                      clearStaleResults();
+                    }}
+                    disabled={isRunning}
+                    className="accent-blue-600 w-4 h-4 rounded"
+                  />
+                  <span>
+                    Invert numeric 0 / 1 labels (enable for datasets like PhiUSIIL where 1 = benign and 0 = phishing)
+                  </span>
+                </label>
+              )}
+
+              {/* Shortener resolution toggle */}
+              <label className="flex items-center space-x-2 text-xs text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={resolveShorteners}
+                  onChange={(e) => {
+                    setResolveShorteners(e.target.checked);
+                    clearStaleResults();
+                  }}
+                  disabled={isRunning}
+                  className="accent-blue-600 w-4 h-4 rounded"
+                />
+                <span>
+                  Resolve short links (slower; matches the live Scanner; depends on network)
+                </span>
+              </label>
+            </div>
           </div>
         )}
 
@@ -801,6 +926,192 @@ export const BatchTestPanel: React.FC = () => {
                   </div>
                 )}
               </div>
+            </div>
+
+            {/* Unresolved shortener notice */}
+            {unresolvedShortenerCount > 0 && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300">
+                Note: {numberFmt.format(unresolvedShortenerCount)} shortener URL(s) were scored without redirect resolution (short-link resolution was off). Turn on &ldquo;Resolve short links&rdquo; above if you want shortener URLs to resolve just like the live Scanner.
+              </div>
+            )}
+
+            {/* Per-URL Results Report Table */}
+            <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-3">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-xs font-semibold text-white">
+                    Per-URL Detection Report ({numberFmt.format(filteredRows.length)} matching URLs)
+                  </h4>
+                  <p className="text-[11px] text-slate-400">
+                    Exact Scanner parity: % Risk, Benign %, Classification, Confidence, Outcome, and Risk Factors for every URL.
+                  </p>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={tableQuery}
+                      onChange={(e) => {
+                        setTableQuery(e.target.value);
+                        setCurrentPage(1);
+                      }}
+                      placeholder="Filter URL, domain, reason..."
+                      className="pl-8 pr-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 w-full sm:w-56"
+                    />
+                  </div>
+
+                  <select
+                    value={tableFilter}
+                    onChange={(e) => {
+                      setTableFilter(e.target.value as ResultsTableFilter);
+                      setCurrentPage(1);
+                    }}
+                    className="px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-blue-500"
+                  >
+                    <option value="all">All rows ({numberFmt.format(results.length)})</option>
+                    <option value="malicious">Malicious ({numberFmt.format(metrics.classCounts.malicious)})</option>
+                    <option value="uncertain">Uncertain ({numberFmt.format(metrics.classCounts.uncertain)})</option>
+                    <option value="legitimate">Legitimate ({numberFmt.format(metrics.classCounts.legitimate)})</option>
+                    <option value="fp_strict">Strict False Positives ({numberFmt.format(metrics.strict.fp)})</option>
+                    <option value="fn_strict">Strict False Negatives ({numberFmt.format(metrics.strict.fn)})</option>
+                    <option value="fp_cautious">Cautious False Positives ({numberFmt.format(metrics.cautious.fp)})</option>
+                    <option value="fn_cautious">Cautious False Negatives ({numberFmt.format(metrics.cautious.fn)})</option>
+                    <option value="errors">Errors ({numberFmt.format(metrics.errorRows)})</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto rounded-lg border border-slate-800">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-900 text-slate-400 border-b border-slate-800 text-[11px]">
+                      <th className="py-2 px-3 w-14">#</th>
+                      <th className="py-2 px-3 min-w-[240px]">URL</th>
+                      <th className="py-2 px-3">True Label</th>
+                      <th className="py-2 px-3 text-right">% Risk</th>
+                      <th className="py-2 px-3 text-right">Benign %</th>
+                      <th className="py-2 px-3">Predicted</th>
+                      <th className="py-2 px-3">Confidence</th>
+                      <th className="py-2 px-3">Outcome (S/C)</th>
+                      <th className="py-2 px-3 min-w-[200px]">Risk Factors / Error</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60 font-mono text-[11px] text-slate-200">
+                    {pagedRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} className="py-6 text-center text-slate-500 font-sans">
+                          No rows match the current filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      pagedRows.map((row) => {
+                        const riskVal = row.predicted_phishing_percent;
+                        const benignVal =
+                          row.benign_percent !== null && row.benign_percent !== undefined
+                            ? row.benign_percent
+                            : riskVal !== null
+                            ? Number((100 - riskVal).toFixed(1))
+                            : null;
+                        const riskBadgeClass =
+                          riskVal === null
+                            ? 'text-slate-400'
+                            : riskVal >= 65
+                            ? 'text-rose-400 font-bold'
+                            : riskVal <= 35
+                            ? 'text-emerald-400 font-bold'
+                            : 'text-amber-300 font-bold';
+                        const predBadgeClass =
+                          row.predicted_class === 'malicious'
+                            ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                            : row.predicted_class === 'legitimate'
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                            : row.predicted_class === 'uncertain'
+                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                            : 'bg-slate-800 text-slate-400 border-slate-700';
+
+                        return (
+                          <tr key={row.row_number} className="hover:bg-slate-900/60">
+                            <td className="py-2 px-3 text-slate-500">{row.row_number}</td>
+                            <td className="py-2 px-3 max-w-xs break-all text-slate-100">
+                              {row.url || '(empty)'}
+                              {row.impersonated_brand && (
+                                <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px]">
+                                  brand:{row.impersonated_brand}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-3 text-slate-300">
+                              {row.original_label}
+                              {row.original_label_raw && row.original_label_raw !== row.original_label && (
+                                <span className="text-slate-500 ml-1">({row.original_label_raw})</span>
+                              )}
+                            </td>
+                            <td className={`py-2 px-3 text-right ${riskBadgeClass}`}>
+                              {riskVal === null ? 'N/A' : `${riskVal.toFixed(1)}%`}
+                            </td>
+                            <td className="py-2 px-3 text-right text-slate-300">
+                              {benignVal === null ? 'N/A' : `${benignVal.toFixed(1)}%`}
+                            </td>
+                            <td className="py-2 px-3">
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] uppercase border ${predBadgeClass}`}>
+                                {row.predicted_class || 'error'}
+                              </span>
+                            </td>
+                            <td className="py-2 px-3 text-slate-300 capitalize">
+                              {row.confidence || '—'}
+                            </td>
+                            <td className="py-2 px-3 text-slate-300">
+                              {row.outcome_strict} / {row.outcome_cautious}
+                            </td>
+                            <td className="py-2 px-3 max-w-sm break-words text-slate-400">
+                              {row.error ? (
+                                <span className="text-rose-400">{row.error}</span>
+                              ) : (
+                                row.top_reasons || '—'
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {filteredRows.length > RESULTS_PAGE_SIZE && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 pt-1">
+                  <span>
+                    Showing {numberFmt.format((safePage - 1) * RESULTS_PAGE_SIZE + 1)}&ndash;
+                    {numberFmt.format(Math.min(safePage * RESULTS_PAGE_SIZE, filteredRows.length))} of{' '}
+                    {numberFmt.format(filteredRows.length)} rows
+                  </span>
+                  <div className="flex items-center space-x-2">
+                    <button
+                      type="button"
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      disabled={safePage <= 1}
+                      className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 disabled:opacity-40 hover:bg-slate-800 flex items-center space-x-1 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                      <span>Prev</span>
+                    </button>
+                    <span className="font-mono text-slate-200">
+                      Page {numberFmt.format(safePage)} / {numberFmt.format(totalPages)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      disabled={safePage >= totalPages}
+                      className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 disabled:opacity-40 hover:bg-slate-800 flex items-center space-x-1 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <span>Next</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* 6. Download buttons */}

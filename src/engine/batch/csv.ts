@@ -7,6 +7,7 @@ export const RESULTS_CSV_COLUMNS = [
   'url',
   'original_label',
   'predicted_phishing_percent',
+  'benign_percent',
   'predicted_class',
   'outcome_strict',
   'outcome_cautious',

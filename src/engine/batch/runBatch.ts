@@ -19,6 +19,7 @@ function buildEmptyUrlRow(input: BatchInputRow, detectorVersion: string): BatchR
     url: '',
     original_label: input.originalLabel,
     predicted_phishing_percent: null,
+    benign_percent: null,
     predicted_class: '',
     outcome_strict: 'NA',
     outcome_cautious: 'NA',
@@ -47,6 +48,7 @@ function buildErrorRow(
     url: trimmedUrl,
     original_label: input.originalLabel,
     predicted_phishing_percent: null,
+    benign_percent: null,
     predicted_class: '',
     outcome_strict: 'NA',
     outcome_cautious: 'NA',
@@ -78,6 +80,7 @@ function scoreSingleRow(
       url: trimmedUrl,
       original_label: input.originalLabel,
       predicted_phishing_percent: res.risk_percentage,
+      benign_percent: res.benign_percentage,
       predicted_class: res.classification,
       outcome_strict: outcome(input.originalLabel, res.classification, 'strict'),
       outcome_cautious: outcome(input.originalLabel, res.classification, 'cautious'),
@@ -228,6 +231,12 @@ export function formatResultRowsForCsv(
     predicted_phishing_percent:
       r.predicted_phishing_percent === null
         ? ''
-        : r.predicted_phishing_percent.toFixed(1)
+        : r.predicted_phishing_percent.toFixed(1),
+    benign_percent:
+      r.benign_percent !== null && r.benign_percent !== undefined
+        ? r.benign_percent.toFixed(1)
+        : r.predicted_phishing_percent === null
+        ? ''
+        : (100 - r.predicted_phishing_percent).toFixed(1)
   }));
 }

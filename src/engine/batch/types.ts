@@ -21,6 +21,7 @@ export interface BatchResultRow {
   url: string;
   original_label: NormalisedLabel;
   predicted_phishing_percent: number | null;
+  benign_percent?: number | null;
   predicted_class: PredictedClass | '';
   outcome_strict: ConfusionOutcome;
   outcome_cautious: ConfusionOutcome;
