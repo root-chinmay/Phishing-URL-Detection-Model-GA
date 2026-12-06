@@ -15,8 +15,22 @@ KNOWN_SHORTENERS = {
 
 SUSPICIOUS_TLDS = {
     "xyz", "top", "club", "info", "cc", "pw", "work", "loan", "site", "online",
-    "vip", "click", "rest", "buzz", "gq", "ml", "cf", "tk", "ga"
+    "vip", "click", "rest", "buzz", "gq", "ml", "cf", "tk", "ga",
+    "icu", "cfd", "sbs", "quest", "monster", "cam", "bar", "su", "ru", "ws",
+    "bid", "win", "review", "stream", "trade", "download", "racing", "party", "date", "faith"
 }
+
+ABUSED_DYNAMIC_OR_FREE_HOSTS = (
+    "duckdns.org", "000webhostapp.com", "weeblysite.com", "square.site",
+    "ngrok-free.app", "ngrok.io", "trycloudflare.com", "no-ip.org", "ddns.net",
+    "ydns.eu", "lima-city.de", "xsph.ru", "cf-ipfs.com", "dweb.link"
+)
+
+ABUSED_PAAS_HOSTING_SUFFIXES = (
+    "firebaseapp.com", "web.app", "pages.dev", "workers.dev", "herokuapp.com",
+    "surge.sh", "glitch.me", "replit.app", "blogspot.com", "wixsite.com",
+    "weebly.com", "godaddysites.com", "vercel.app", "netlify.app", "onrender.com", "fly.dev"
+)
 
 def is_ip_address(hostname: str) -> bool:
     """Check if hostname is a raw IPv4 or IPv6 address."""
@@ -57,6 +71,10 @@ def extract_domain_features(url: str) -> dict:
     path = parsed.path.lower()
     embedded_domain = 1 if any(ext in path for ext in [".com", ".net", ".org", ".xyz", ".top"]) else 0
 
+    # Abused dynamic DNS / free hosting checks
+    is_abused_dynamic_host = 1 if any(hostname == d or hostname.endswith(f".{d}") for d in ABUSED_DYNAMIC_OR_FREE_HOSTS) else 0
+    is_abused_paas_host = 1 if any(hostname == d or hostname.endswith(f".{d}") for d in ABUSED_PAAS_HOSTING_SUFFIXES) else 0
+
     return {
         "hostname_length": len(hostname),
         "is_ip_address": ip_host,
@@ -64,6 +82,8 @@ def extract_domain_features(url: str) -> dict:
         "num_subdomains": num_subdomains,
         "is_suspicious_tld": is_suspicious_tld,
         "has_embedded_domain_in_path": embedded_domain,
+        "is_abused_dynamic_host": is_abused_dynamic_host,
+        "is_abused_paas_host": is_abused_paas_host,
         "tld": tld,
         "hostname": hostname
     }

@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import pickle
 import time
@@ -21,11 +22,18 @@ from src.security.redirect_analysis import (
 
 OFFICIAL_MAJOR_DOMAINS = (
     "google.com", "github.com", "wikipedia.org", "python.org", "mozilla.org",
-    "amazon.com", "amazon.in", "apple.com", "microsoft.com", "paypal.com",
-    "youtube.com", "linkedin.com", "stackoverflow.com", "cloudflare.com",
-    "vercel.com", "npmjs.com", "adobe.com", "dropbox.com", "zoom.us",
-    "slack.com", "stripe.com", "shopify.com", "openai.com", "bbc.com",
-    "nytimes.com", "arxiv.org", "ieee.org", "acm.org"
+    "amazon.com", "amazon.in", "apple.com", "icloud.com", "microsoft.com",
+    "live.com", "office.com", "outlook.com", "paypal.com", "youtube.com",
+    "linkedin.com", "stackoverflow.com", "cloudflare.com", "vercel.com",
+    "npmjs.com", "adobe.com", "dropbox.com", "zoom.us", "slack.com",
+    "stripe.com", "shopify.com", "openai.com", "bbc.com", "nytimes.com",
+    "arxiv.org", "ieee.org", "acm.org", "facebook.com", "instagram.com",
+    "whatsapp.com", "netflix.com", "chase.com", "bankofamerica.com",
+    "wellsfargo.com", "coinbase.com", "binance.com", "dhl.com", "fedex.com",
+    "usps.com", "steampowered.com", "steamcommunity.com", "metamask.io",
+    "telegram.org", "discord.com", "spotify.com", "hdfcbank.com",
+    "icicibank.com", "sbi.co.in", "paytm.com", "citibank.com", "hsbc.com",
+    "irs.gov", "stanford.edu", "mit.edu"
 )
 
 
@@ -91,8 +99,9 @@ class URLThreatDetectionInferenceEngine:
         if self.char_ngram_model is not None:
             vec = self.char_ngram_model["vectorizer"]
             clf = self.char_ngram_model["classifier"]
-            char_prob = float(clf.predict_proba(vec.transform([target_url]))[0, 1])
-            raw_prob = 0.78 * char_prob + 0.22 * float(tree_prob)
+            char_input = re.sub(r"^(https?://)www\.", r"\1", target_url, flags=re.IGNORECASE) if self.char_ngram_model.get("strip_www") else target_url
+            char_prob = float(clf.predict_proba(vec.transform([char_input]))[0, 1])
+            raw_prob = 0.88 * char_prob + 0.12 * float(tree_prob)
         else:
             raw_prob = float(tree_prob)
 
@@ -169,13 +178,74 @@ class URLThreatDetectionInferenceEngine:
         if adv_feats.get("has_double_extension_or_script"):
             log_odds += 1.1
         if adv_feats.get("consonant_cluster_anomaly"):
-            log_odds += 0.9
+            log_odds += 2.2 if adv_feats.get("vowel_ratio", 0.4) < 0.15 else 1.5
         if adv_feats.get("char_ngram_phishing_score", 0) >= 0.25:
             log_odds += 1.3 * adv_feats["char_ngram_phishing_score"]
         if adv_feats.get("cross_domain_redirect_count", 0) >= 3:
             log_odds += 0.8
         elif adv_feats.get("redirect_hop_count", 0) >= 4:
             log_odds += 0.6
+
+        # Zero-day structural, brand, hosting, and lexical evidence for unseen URLs outside the training corpus
+        meta = feat_dict.get("_meta", {})
+        host_lower = meta.get("hostname", "")
+        num_kw = int(feat_dict.get("num_suspicious_keywords", 0))
+        host_kw = int(meta.get("host_suspicious_keywords", 0))
+        host_hyphens = int(meta.get("host_num_hyphens", 0))
+        is_high_risk_paas = any(host_lower == d or host_lower.endswith(f".{d}") for d in ("firebaseapp.com", "web.app", "workers.dev"))
+        if feat_dict.get("brand_impersonation_flag"):
+            log_odds += 2.4 * max(float(meta.get("brand_max_similarity", 1.0)), 0.85)
+        if feat_dict.get("is_ip_address"):
+            log_odds += 2.2
+        if feat_dict.get("is_punycode") or feat_dict.get("homoglyph_count", 0) > 0:
+            log_odds += 2.2
+        if adv_feats.get("is_abused_dynamic_host"):
+            log_odds += 1.9
+        elif is_high_risk_paas:
+            log_odds += 2.0 if (num_kw >= 1 or host_hyphens >= 1 or feat_dict.get("entropy_hostname", 0) >= 3.4) else 1.2
+        elif adv_feats.get("is_abused_paas_host") and (num_kw >= 1 or feat_dict.get("brand_impersonation_flag") or adv_feats.get("has_random_hash_filename")):
+            log_odds += 1.5
+        if feat_dict.get("is_suspicious_tld"):
+            log_odds += 1.7 if num_kw >= 1 else 1.0
+        host_digits = sum(c.isdigit() for c in host_lower)
+        if num_kw >= 2:
+            log_odds += 1.2
+        elif host_kw >= 1 and host_hyphens >= 1:
+            log_odds += 2.1
+        if host_digits >= 2 and not (adv_feats.get("is_abused_paas_host") and not is_high_risk_paas and num_kw == 0):
+            log_odds += 1.5
+        if host_hyphens >= 2 and (num_kw >= 1 or feat_dict.get("num_digits", 0) >= 2) and not (adv_feats.get("is_abused_paas_host") and not is_high_risk_paas and num_kw == 0):
+            log_odds += 0.9
+        if feat_dict.get("num_subdomains", 0) >= 3:
+            log_odds += 0.8
+
+        # Clean-HTTPS calibration guard: prevent spurious dataset n-gram artifacts on normal HTTPS URLs with zero threat indicators
+        is_clean_https = (
+            not adv_feats.get("is_http_non_ssl")
+            and not adv_feats.get("is_executable_drop")
+            and not feat_dict.get("brand_impersonation_flag")
+            and not feat_dict.get("is_ip_address")
+            and not feat_dict.get("is_punycode")
+            and feat_dict.get("homoglyph_count", 0) == 0
+            and not adv_feats.get("has_userinfo_at_obfuscation")
+            and not adv_feats.get("has_encoded_payload")
+            and not adv_feats.get("has_port_obfuscation")
+            and not adv_feats.get("has_double_extension_or_script")
+            and not adv_feats.get("consonant_cluster_anomaly")
+            and not adv_feats.get("is_abused_dynamic_host")
+            and not is_high_risk_paas
+            and not feat_dict.get("is_suspicious_tld")
+            and num_kw == 0
+            and host_digits == 0
+            and (host_hyphens == 0 or (adv_feats.get("is_abused_paas_host") and not is_high_risk_paas))
+            and feat_dict.get("num_subdomains", 0) <= 1
+            and not is_input_shortener
+            and not feat_dict.get("is_known_shortener")
+            and not adv_feats.get("protocol_downgrade_flag")
+            and not offline_redirect.get("has_redirect_param")
+        )
+        if is_clean_https and raw_prob < 0.96:
+            log_odds -= 2.5
 
         # Nuanced micro-calibration from exact URL structural entropy and length
         entropy_val = float(feat_dict.get("entropy_url", 3.8))
@@ -194,7 +264,15 @@ class URLThreatDetectionInferenceEngine:
 
         # If a known shortener could NOT be resolved (offline / dead / blocked), retain mild caution
         if is_input_shortener and not used_resolved_target:
-            log_odds = max(log_odds + 1.1, -0.32)
+            has_overt = bool(
+                adv_feats.get("is_executable_drop")
+                or feat_dict.get("brand_impersonation_flag")
+                or feat_dict.get("is_ip_address")
+                or feat_dict.get("is_punycode")
+                or feat_dict.get("homoglyph_count", 0) > 0
+                or adv_feats.get("has_userinfo_at_obfuscation")
+            )
+            log_odds = max(log_odds + 1.1, -0.32) if has_overt else float(np.clip(log_odds, -0.32, 0.32))
         elif is_input_shortener and used_resolved_target:
             if log_odds > -0.85:
                 log_odds += 0.15

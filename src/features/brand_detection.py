@@ -9,7 +9,13 @@ def load_brand_reference(config_path: str = "config/brand_domains.json") -> list
     """Load configurable brand domains dictionary (cached per path)."""
     if config_path in _BRAND_CACHE:
         return _BRAND_CACHE[config_path]
-    if not os.path.exists(config_path):
+    resolved_path = config_path
+    if not os.path.exists(resolved_path):
+        project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        candidate = os.path.join(project_root, config_path)
+        if os.path.exists(candidate):
+            resolved_path = candidate
+    if not os.path.exists(resolved_path):
         # Fallback defaults if path differs
         return [
             {"name": "PayPal", "domains": ["paypal.com"], "aliases": ["paypal", "pay-pal", "paypa1"]},
@@ -21,7 +27,7 @@ def load_brand_reference(config_path: str = "config/brand_domains.json") -> list
             {"name": "Chase", "domains": ["chase.com"], "aliases": ["chase"]}
         ]
     try:
-        with open(config_path, "r", encoding="utf-8") as f:
+        with open(resolved_path, "r", encoding="utf-8") as f:
             data = json.load(f)
             brands = data.get("brands", [])
             _BRAND_CACHE[config_path] = brands
@@ -32,6 +38,17 @@ def load_brand_reference(config_path: str = "config/brand_domains.json") -> list
 def calculate_similarity(s1: str, s2: str) -> float:
     """Calculate character-level normalized sequence similarity (0.0 to 1.0)."""
     return SequenceMatcher(None, s1.lower(), s2.lower()).ratio()
+
+
+_LEET_TABLE = str.maketrans({"0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b"})
+
+
+def _normalize_confusables(token: str) -> list[str]:
+    """Produce normalized candidate variants for leetspeak and visual substitutions (e.g. 0->o, 1->l/i, rn->m)."""
+    low = token.lower()
+    v1 = low.translate(_LEET_TABLE).replace("rn", "m").replace("vv", "w")
+    v2 = low.replace("1", "i").translate(_LEET_TABLE).replace("rn", "m").replace("vv", "w")
+    return [low] if (v1 == low and v2 == low) else list(dict.fromkeys([low, v1, v2]))
 
 def extract_brand_impersonation_features(domain: str, full_url: str, brands: list = None) -> dict:
     """
@@ -74,31 +91,33 @@ def extract_brand_impersonation_features(domain: str, full_url: str, brands: lis
         if is_official:
             continue
 
-        # Check alias similarity against registered domain core and tokens
+        # Check alias similarity against registered domain core and tokens (including leetspeak variants)
         core_domain = domain_labels[-2] if len(domain_labels) >= 2 else (domain_labels[0] if domain_labels else "")
-        core_tokens = ([core_domain] + core_domain.split("-") + core_domain.split("_")) if core_domain else []
+        raw_tokens = ([core_domain] + core_domain.split("-") + core_domain.split("_")) if core_domain else []
+        core_variants = _normalize_confusables(core_domain) if core_domain else []
         for alias in aliases:
-            # Substring exact check (e.g. paypal in paypal-login)
-            if core_domain and alias in core_domain:
+            # Substring exact check (e.g. paypal in paypal-login or paypa1 in paypa1-secure)
+            if any(alias in cv for cv in core_variants):
                 max_similarity = 1.0
                 detected_brand = brand_name
                 is_impersonating = 1
                 break
 
-            # Token similarity check
-            for tok in core_tokens:
-                if not tok:
+            # Token similarity check (guard short tokens to avoid false positives like mainz vs amazn)
+            for tok in raw_tokens:
+                if len(tok) < 4:
                     continue
-                sim = calculate_similarity(alias, tok)
-                if sim > max_similarity:
-                    max_similarity = sim
-                    if sim >= 0.75: # Close typo/variation (e.g. paypa1 vs paypal)
+                for tv in _normalize_confusables(tok):
+                    sim = calculate_similarity(alias, tv)
+                    if sim > max_similarity:
+                        max_similarity = sim
+                    if sim >= 0.80 and len(alias) >= 4:
                         detected_brand = brand_name
                         is_impersonating = 1
 
             # Check if brand alias appears in subdomains of a different registered domain
             subdomains = ".".join(domain_labels[:-2]) if len(domain_labels) > 2 else ""
-            if subdomains and alias in subdomains:
+            if subdomains and any(alias in sv for sv in _normalize_confusables(subdomains)):
                 brand_in_subdomain = 1
                 detected_brand = brand_name
                 is_impersonating = 1

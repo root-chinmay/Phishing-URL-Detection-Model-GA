@@ -17,7 +17,10 @@ const CHAR_TERM_INDEX: Map<string, number> = (() => {
 })();
 
 function predictCharNgramProb(url: string): number {
-  const text = url.toLowerCase();
+  let text = url.toLowerCase();
+  if (WEB_CHAR_NGRAM_MODEL.strip_www) {
+    text = text.replace(/^(https?:\/\/)www\./i, "$1");
+  }
   const counts = new Map<number, number>();
   const minN = WEB_CHAR_NGRAM_MODEL.ngram_min;
   const maxN = WEB_CHAR_NGRAM_MODEL.ngram_max;
@@ -154,8 +157,8 @@ export const KNOWN_BRANDS: BrandEntry[] = [
   },
   {
     name: "Microsoft",
-    domains: ["microsoft.com", "live.com", "office.com", "outlook.com", "login.microsoftonline.com", "github.com"],
-    aliases: ["microsoft", "office365", "outlook", "msft", "onedrive"],
+    domains: ["microsoft.com", "live.com", "office.com", "outlook.com", "login.microsoftonline.com", "onedrive.live.com"],
+    aliases: ["microsoft", "office365", "outlook", "msft", "onedrive", "microsoftonline"],
     category: "Enterprise & Cloud"
   },
   {
@@ -166,7 +169,7 @@ export const KNOWN_BRANDS: BrandEntry[] = [
   },
   {
     name: "Amazon",
-    domains: ["amazon.com", "amazon.co.uk", "amazon.in", "aws.amazon.com"],
+    domains: ["amazon.com", "amazon.co.uk", "amazon.de", "amazon.in", "aws.amazon.com"],
     aliases: ["amazon", "primevideo", "amazn"],
     category: "E-Commerce"
   },
@@ -185,13 +188,13 @@ export const KNOWN_BRANDS: BrandEntry[] = [
   {
     name: "Chase",
     domains: ["chase.com"],
-    aliases: ["chase", "chasebank"],
+    aliases: ["chase", "chasebank", "jpmorganchase"],
     category: "Banking"
   },
   {
     name: "Bank of America",
     domains: ["bankofamerica.com", "bofa.com"],
-    aliases: ["bankofamerica", "bofa"],
+    aliases: ["bankofamerica", "bofamerica"],
     category: "Banking"
   },
   {
@@ -199,19 +202,122 @@ export const KNOWN_BRANDS: BrandEntry[] = [
     domains: ["coinbase.com"],
     aliases: ["coinbase", "c0inbase"],
     category: "Cryptocurrency"
+  },
+  {
+    name: "Binance",
+    domains: ["binance.com"],
+    aliases: ["binance", "binan-ce"],
+    category: "Cryptocurrency"
+  },
+  {
+    name: "DHL",
+    domains: ["dhl.com", "dhl.de", "dhl.co.uk"],
+    aliases: ["dhl-express", "dhlexpress", "dhlparcel", "dhl-parcel"],
+    category: "Logistics"
+  },
+  {
+    name: "FedEx",
+    domains: ["fedex.com"],
+    aliases: ["fedex", "fed-ex"],
+    category: "Logistics"
+  },
+  {
+    name: "USPS",
+    domains: ["usps.com"],
+    aliases: ["usps", "usps-redelivery"],
+    category: "Logistics"
+  },
+  {
+    name: "Steam",
+    domains: ["steampowered.com", "steamcommunity.com"],
+    aliases: ["steampowered", "steamcommunity", "steam-community"],
+    category: "Gaming"
+  },
+  {
+    name: "MetaMask",
+    domains: ["metamask.io"],
+    aliases: ["metamask", "meta-mask"],
+    category: "Cryptocurrency"
+  },
+  {
+    name: "Telegram",
+    domains: ["telegram.org", "t.me"],
+    aliases: ["telegram", "telegrarn"],
+    category: "Messaging"
+  },
+  {
+    name: "Discord",
+    domains: ["discord.com", "discordapp.com"],
+    aliases: ["discord", "discordapp", "discord-nitro"],
+    category: "Messaging"
+  },
+  {
+    name: "GitHub",
+    domains: ["github.com"],
+    aliases: ["github", "git-hub"],
+    category: "Developer Platform"
+  },
+  {
+    name: "HDFC Bank",
+    domains: ["hdfcbank.com"],
+    aliases: ["hdfcbank", "hdfc-bank", "hdfc-kyc"],
+    category: "Banking"
+  },
+  {
+    name: "ICICI Bank",
+    domains: ["icicibank.com"],
+    aliases: ["icicibank", "icici-bank"],
+    category: "Banking"
+  },
+  {
+    name: "SBI",
+    domains: ["sbi.co.in", "onlinesbi.sbi"],
+    aliases: ["onlinesbi", "sbi-yono", "sbi-online"],
+    category: "Banking"
+  },
+  {
+    name: "Paytm",
+    domains: ["paytm.com"],
+    aliases: ["paytm"],
+    category: "Financial Services"
+  },
+  {
+    name: "IRS",
+    domains: ["irs.gov"],
+    aliases: ["irs-tax", "irs-refund"],
+    category: "Government"
   }
 ];
 
 export const SUSPICIOUS_KEYWORDS = [
   "login", "signin", "verify", "secure", "account", "banking", "update",
   "password", "credential", "auth", "confirm", "wallet", "support", "kyc",
-  "free", "gift", "airdrop", "claim", "billing", "recover"
+  "free", "gift", "airdrop", "claim", "billing", "recover",
+  "suspended", "unlock", "refund", "parcel", "redelivery", "invoice",
+  "sso", "webmail", "portal", "alert", "helpdesk", "session", "reset",
+  "ticket", "reward", "bonus", "netbanking", "validation", "security",
+  "authenticate", "compromised", "locked", "reactivate", "overdue",
+  "shipment", "customs", "tax"
 ];
 
 export const SUSPICIOUS_TLDS = new Set([
   "xyz", "top", "club", "info", "cc", "pw", "work", "loan", "site", "online",
-  "vip", "click", "rest", "buzz", "gq", "ml", "cf", "tk", "ga"
+  "vip", "click", "rest", "buzz", "gq", "ml", "cf", "tk", "ga",
+  "icu", "cfd", "sbs", "quest", "monster", "cam", "bar", "su", "ru", "ws",
+  "bid", "win", "review", "stream", "trade", "download", "racing", "party", "date", "faith"
 ]);
+
+const ABUSED_DYNAMIC_OR_FREE_HOSTS = [
+  "duckdns.org", "000webhostapp.com", "weeblysite.com", "square.site",
+  "ngrok-free.app", "ngrok.io", "trycloudflare.com", "no-ip.org", "ddns.net",
+  "ydns.eu", "lima-city.de", "xsph.ru", "cf-ipfs.com", "dweb.link"
+];
+
+const ABUSED_PAAS_HOSTING_SUFFIXES = [
+  "firebaseapp.com", "web.app", "pages.dev", "workers.dev", "herokuapp.com",
+  "surge.sh", "glitch.me", "replit.app", "blogspot.com", "wixsite.com",
+  "weebly.com", "godaddysites.com", "vercel.app", "netlify.app", "onrender.com", "fly.dev"
+];
 
 export const KNOWN_SHORTENERS = new Set([
   "bit.ly", "bitly.com", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "buff.ly",
@@ -243,11 +349,18 @@ const PHISHING_NGRAM_TOKENS = [
 
 const OFFICIAL_MAJOR_DOMAINS = [
   "google.com", "github.com", "wikipedia.org", "python.org", "mozilla.org",
-  "amazon.com", "amazon.in", "apple.com", "microsoft.com", "paypal.com",
-  "youtube.com", "linkedin.com", "stackoverflow.com", "cloudflare.com",
-  "vercel.com", "npmjs.com", "adobe.com", "dropbox.com", "zoom.us",
-  "slack.com", "stripe.com", "shopify.com", "openai.com", "bbc.com",
-  "nytimes.com", "arxiv.org", "ieee.org", "acm.org"
+  "amazon.com", "amazon.in", "apple.com", "icloud.com", "microsoft.com",
+  "live.com", "office.com", "outlook.com", "paypal.com", "youtube.com",
+  "linkedin.com", "stackoverflow.com", "cloudflare.com", "vercel.com",
+  "npmjs.com", "adobe.com", "dropbox.com", "zoom.us", "slack.com",
+  "stripe.com", "shopify.com", "openai.com", "bbc.com", "nytimes.com",
+  "arxiv.org", "ieee.org", "acm.org", "facebook.com", "instagram.com",
+  "whatsapp.com", "netflix.com", "chase.com", "bankofamerica.com",
+  "wellsfargo.com", "coinbase.com", "binance.com", "dhl.com", "fedex.com",
+  "usps.com", "steampowered.com", "steamcommunity.com", "metamask.io",
+  "telegram.org", "discord.com", "spotify.com", "hdfcbank.com",
+  "icicibank.com", "sbi.co.in", "paytm.com", "citibank.com", "hsbc.com",
+  "irs.gov", "stanford.edu", "mit.edu"
 ];
 
 export const CONFUSABLE_MAP: Record<string, string> = {
@@ -387,14 +500,31 @@ export async function resolveUrlViaApi(url: string): Promise<RedirectResolutionR
 }
 
 export function stringSimilarity(s1: string, s2: string): number {
-  const longer = s1.length >= s2.length ? s1.toLowerCase() : s2.toLowerCase();
-  const shorter = s1.length < s2.length ? s1.toLowerCase() : s2.toLowerCase();
-  if (longer.length === 0) return 1.0;
-  let matches = 0;
-  for (let i = 0; i < shorter.length; i++) {
-    if (longer.includes(shorter[i])) matches++;
+  const a = s1.toLowerCase();
+  const b = s2.toLowerCase();
+  if (a === b) return 1.0;
+  const maxLen = Math.max(a.length, b.length);
+  if (maxLen === 0) return 1.0;
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => i);
+  for (let j = 1; j <= b.length; j++) {
+    let prev = dp[0];
+    dp[0] = j;
+    for (let i = 1; i <= a.length; i++) {
+      const temp = dp[i];
+      dp[i] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[i], dp[i - 1]);
+      prev = temp;
+    }
   }
-  return matches / longer.length;
+  return 1.0 - dp[a.length] / maxLen;
+}
+
+function normalizeConfusables(token: string): string[] {
+  const low = token.toLowerCase();
+  const mapLeet = (s: string) =>
+    s.replace(/0/g, "o").replace(/3/g, "e").replace(/4/g, "a").replace(/5/g, "s").replace(/7/g, "t").replace(/8/g, "b").replace(/rn/g, "m").replace(/vv/g, "w");
+  const v1 = mapLeet(low).replace(/1/g, "l");
+  const v2 = mapLeet(low).replace(/1/g, "i");
+  return v1 === low && v2 === low ? [low] : Array.from(new Set([low, v1, v2]));
 }
 
 export function detectBrandImpersonation(hostname: string, fullUrl: string) {
@@ -402,6 +532,9 @@ export function detectBrandImpersonation(hostname: string, fullUrl: string) {
   const labels = host.split(".");
   const core = labels.length >= 2 ? labels[labels.length - 2] : labels[0];
   const coreTokens = [core, ...core.split("-"), ...core.split("_")];
+  const coreVariants = normalizeConfusables(core);
+  const sub = labels.slice(0, Math.max(0, labels.length - 2)).join(".");
+  const subVariants = sub ? normalizeConfusables(sub) : [];
   const urlLower = fullUrl.toLowerCase();
 
   for (const brand of KNOWN_BRANDS) {
@@ -409,17 +542,19 @@ export function detectBrandImpersonation(hostname: string, fullUrl: string) {
     if (isOfficial) continue;
 
     for (const alias of brand.aliases) {
-      if (core.includes(alias)) {
+      if (coreVariants.some(cv => cv.includes(alias))) {
         return { isImpersonating: true, brand: brand.name, similarity: 1.0 };
       }
       for (const tok of coreTokens) {
-        const sim = stringSimilarity(alias, tok);
-        if (sim >= 0.75) {
-          return { isImpersonating: true, brand: brand.name, similarity: sim };
+        if (tok.length < 4 || alias.length < 4) continue;
+        for (const tv of normalizeConfusables(tok)) {
+          const sim = stringSimilarity(alias, tv);
+          if (sim >= 0.80) {
+            return { isImpersonating: true, brand: brand.name, similarity: sim };
+          }
         }
       }
-      const sub = labels.slice(0, Math.max(0, labels.length - 2)).join(".");
-      if (sub.includes(alias)) {
+      if (subVariants.some(sv => sv.includes(alias))) {
         return { isImpersonating: true, brand: brand.name, similarity: 0.9 };
       }
       if (urlLower.includes(`/${alias}/`) || urlLower.includes(`/${alias}.`)) {
@@ -525,6 +660,7 @@ function extractAdvancedFeatures(url: string, redirectInfo?: RedirectResolutionR
     hasRandomHash,
     isHttpNonSsl,
     charNgramScore,
+    vowelRatio,
     redirectHopCount: redirectInfo?.hop_count ?? 0,
     crossDomainRedirects: redirectInfo?.cross_domain_redirects ?? 0,
     protocolDowngrade: Boolean(redirectInfo?.protocol_downgrade),
@@ -602,9 +738,16 @@ export function analyzeUrlClient(
     homoglyphsCount,
     brandCheck.isImpersonating
   );
-  const rawMlProb = 0.78 * charMlProb + 0.22 * studentTreeProb;
+  const rawMlProb = 0.88 * charMlProb + 0.12 * studentTreeProb;
   const pBase = Math.min(Math.max(rawMlProb, 0.035), 0.94);
   let logOdds = Math.log(pBase / (1.0 - pBase));
+
+  const isAbusedDynamicHost = ABUSED_DYNAMIC_OR_FREE_HOSTS.some(d => host === d || host.endsWith(`.${d}`));
+  const isHighRiskPaas = ["firebaseapp.com", "web.app", "workers.dev"].some(d => host === d || host.endsWith(`.${d}`));
+  const isAbusedPaasHost = ABUSED_PAAS_HOSTING_SUFFIXES.some(d => host === d || host.endsWith(`.${d}`));
+  const hostHyphens = (host.match(/-/g) || []).length;
+  const hostKw = SUSPICIOUS_KEYWORDS.filter(k => host.includes(k)).length;
+  const urlDigits = (effectiveCanonical.match(/\d/g) || []).length;
 
   if (adv.isExecutableDrop) {
     logOdds += 3.6;
@@ -612,13 +755,65 @@ export function analyzeUrlClient(
     if (adv.hasRandomHash) logOdds += 0.7;
   }
   if (brandCheck.isImpersonating) {
-    logOdds += 2.2 * (brandCheck.similarity || 1.0);
+    logOdds += 2.4 * Math.max(brandCheck.similarity || 1.0, 0.85);
   }
   if (isIp) {
-    logOdds += 1.8;
+    logOdds += 2.2;
   }
   if (isPunycode || homoglyphsCount > 0) {
-    logOdds += 2.0 + Math.min(homoglyphsCount * 0.35, 1.0);
+    logOdds += 2.2 + Math.min(homoglyphsCount * 0.35, 1.0);
+  }
+  if (isAbusedDynamicHost) {
+    logOdds += 1.9;
+  } else if (isHighRiskPaas) {
+    logOdds += (numKeywords >= 1 || hostHyphens >= 1 || calculateEntropy(host) >= 3.4) ? 2.0 : 1.2;
+  } else if (isAbusedPaasHost && (numKeywords >= 1 || brandCheck.isImpersonating || adv.hasRandomHash)) {
+    logOdds += 1.5;
+  }
+  if (isSuspiciousTld) {
+    logOdds += numKeywords >= 1 ? 1.7 : 1.0;
+  }
+  const hostDigits = (host.match(/\d/g) || []).length;
+  if (numKeywords >= 2) {
+    logOdds += 1.2;
+  } else if (hostKw >= 1 && hostHyphens >= 1) {
+    logOdds += 2.1;
+  }
+  if (hostDigits >= 2 && !(isAbusedPaasHost && !isHighRiskPaas && numKeywords === 0)) {
+    logOdds += 1.5;
+  }
+  if (hostHyphens >= 2 && (numKeywords >= 1 || urlDigits >= 2) && !(isAbusedPaasHost && !isHighRiskPaas && numKeywords === 0)) {
+    logOdds += 0.9;
+  }
+  if (numSubdomains >= 3) {
+    logOdds += 0.8;
+  }
+
+  const isCleanHttps =
+    !adv.isHttpNonSsl &&
+    !adv.isExecutableDrop &&
+    !brandCheck.isImpersonating &&
+    !isIp &&
+    !isPunycode &&
+    homoglyphsCount === 0 &&
+    !adv.hasUserinfoAt &&
+    !adv.hasEncodedPayload &&
+    !adv.hasPortObfuscation &&
+    !adv.hasDoubleExtension &&
+    !adv.consonantClusterAnomaly &&
+    !isAbusedDynamicHost &&
+    !isHighRiskPaas &&
+    !isSuspiciousTld &&
+    numKeywords === 0 &&
+    hostDigits === 0 &&
+    (hostHyphens === 0 || (isAbusedPaasHost && !isHighRiskPaas)) &&
+    numSubdomains <= 1 &&
+    !isInputShortener &&
+    !isEffectiveShortener &&
+    !adv.protocolDowngrade &&
+    !embeddedTarget;
+  if (isCleanHttps && rawMlProb < 0.96) {
+    logOdds -= 2.5;
   }
   if (adv.hasUserinfoAt) {
     logOdds += 2.2;
@@ -636,7 +831,7 @@ export function analyzeUrlClient(
     logOdds += 1.0;
   }
   if (adv.consonantClusterAnomaly) {
-    logOdds += 0.9;
+    logOdds += adv.vowelRatio < 0.15 ? 2.5 : 1.5;
   }
   if (adv.charNgramScore >= 0.25) {
     logOdds += 1.3 * adv.charNgramScore;

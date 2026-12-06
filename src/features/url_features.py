@@ -8,7 +8,12 @@ from src.features.brand_detection import extract_brand_impersonation_features
 SUSPICIOUS_KEYWORDS = [
     "login", "signin", "verify", "secure", "account", "banking", "update",
     "password", "credential", "auth", "confirm", "wallet", "support", "kyc",
-    "free", "gift", "airdrop", "claim", "billing", "recover"
+    "free", "gift", "airdrop", "claim", "billing", "recover",
+    "suspended", "unlock", "refund", "parcel", "redelivery", "invoice",
+    "sso", "webmail", "portal", "alert", "helpdesk", "session", "reset",
+    "ticket", "reward", "bonus", "netbanking", "validation", "security",
+    "authenticate", "compromised", "locked", "reactivate", "overdue",
+    "shipment", "customs", "tax"
 ]
 
 FEATURE_NAMES = [
@@ -111,6 +116,10 @@ def extract_url_feature_dict(url: str, brand_reference: list = None) -> dict:
     raw_dict["_meta"] = {
         "hostname": hostname,
         "tld": domain_feats["tld"],
+        "is_abused_dynamic_host": domain_feats.get("is_abused_dynamic_host", 0),
+        "is_abused_paas_host": domain_feats.get("is_abused_paas_host", 0),
+        "host_num_hyphens": hostname.count("-"),
+        "host_suspicious_keywords": sum(1 for kw in SUSPICIOUS_KEYWORDS if kw in hostname),
         "impersonated_brand": brand_feats.get("impersonated_brand"),
         "brand_max_similarity": brand_feats.get("brand_max_similarity", 0.0)
     }
@@ -281,6 +290,8 @@ def extract_advanced_url_features(url: str, redirect_info: dict = None) -> dict:
         "is_http_non_ssl": is_http_non_ssl,
         "has_userinfo_at_obfuscation": has_userinfo_at_obfuscation,
         "char_ngram_phishing_score": char_ngram_phishing_score,
-        "vowel_ratio": round(vowel_ratio, 4)
+        "vowel_ratio": round(vowel_ratio, 4),
+        "is_abused_dynamic_host": domain_feats.get("is_abused_dynamic_host", 0),
+        "is_abused_paas_host": domain_feats.get("is_abused_paas_host", 0)
     }
 
