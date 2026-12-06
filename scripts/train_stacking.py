@@ -58,9 +58,9 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
     n_phish = min(len(df_phish), max_samples // 2)
     n_benign = min(len(df_benign), max_samples // 2)
 
-    # Prioritize recent threats (e.g. newly ingested 1k executable/phishing threats) in training partition
-    recent_threats = df_phish.tail(1000)
-    remaining_phish = df_phish.iloc[:-1000]
+    # Prioritize recent threats (501 newly ingested executable malware drops) in training partition
+    recent_threats = df_phish.tail(501)
+    remaining_phish = df_phish.iloc[:-501]
     n_remaining = max(0, n_phish - len(recent_threats))
     df_phish_sample = pd.concat([
         recent_threats,

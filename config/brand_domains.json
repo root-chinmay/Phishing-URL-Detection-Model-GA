@@ -3,7 +3,7 @@
   "updated_at": "2026-12-05",
   "description": "Configurable ground-truth brand database for detecting brand impersonation, leetspeak/homoglyph typosquatting, and unauthorized subdomain abuse.",
   "brands": [
-    {"name": "Google", "domains": ["google.com", "google.co.uk", "google.co.in", "google.de", "google.fr", "accounts.google.com", "youtube.com"], "aliases": ["google", "googl", "gmail", "googledrive"], "category": "Technology & Identity", "risk_weight": 0.95},
+    {"name": "Google", "domains": ["google.com", "google.co.uk", "google.co.in", "google.de", "google.fr", "accounts.google.com", "youtube.com"], "aliases": ["google", "googl", "googie", "gmail", "googledrive"], "category": "Technology & Identity", "risk_weight": 0.95},
     {"name": "PayPal", "domains": ["paypal.com", "paypal.me"], "aliases": ["paypal", "pay-pal", "paypa1"], "category": "Financial Services", "risk_weight": 0.98},
     {"name": "Microsoft", "domains": ["microsoft.com", "live.com", "office.com", "outlook.com", "login.microsoftonline.com", "onedrive.live.com"], "aliases": ["microsoft", "office365", "outlook", "msft", "onedrive", "microsoftonline"], "category": "Enterprise & Cloud", "risk_weight": 0.95},
     {"name": "Apple", "domains": ["apple.com", "icloud.com", "appleid.apple.com"], "aliases": ["apple", "icloud", "appleid", "itunes"], "category": "Consumer Technology", "risk_weight": 0.96},
@@ -30,7 +30,7 @@
     {"name": "Stripe", "domains": ["stripe.com"], "aliases": ["stripe"], "category": "Financial Services", "risk_weight": 0.95},
     {"name": "HDFC Bank", "domains": ["hdfcbank.com"], "aliases": ["hdfcbank", "hdfc-bank", "hdfc-kyc"], "category": "Banking", "risk_weight": 0.98},
     {"name": "ICICI Bank", "domains": ["icicibank.com"], "aliases": ["icicibank", "icici-bank"], "category": "Banking", "risk_weight": 0.98},
-    {"name": "SBI", "domains": ["sbi.co.in", "onlinesbi.sbi"], "aliases": ["onlinesbi", "sbi-yono", "sbi-online"], "category": "Banking", "risk_weight": 0.98},
+    {"name": "SBI", "domains": ["sbi.co.in", "onlinesbi.sbi"], "aliases": ["onlinesbi", "sbi-yono", "sbibank"], "category": "Banking", "risk_weight": 0.98},
     {"name": "Paytm", "domains": ["paytm.com"], "aliases": ["paytm"], "category": "Financial Services", "risk_weight": 0.96},
     {"name": "Citibank", "domains": ["citi.com", "citibank.com"], "aliases": ["citibank", "citi-bank"], "category": "Banking", "risk_weight": 0.98},
     {"name": "HSBC", "domains": ["hsbc.com", "hsbc.co.uk"], "aliases": ["hsbc"], "category": "Banking", "risk_weight": 0.98},

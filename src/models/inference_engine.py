@@ -219,10 +219,9 @@ class URLThreatDetectionInferenceEngine:
         if feat_dict.get("num_subdomains", 0) >= 3:
             log_odds += 0.8
 
-        # Clean-HTTPS calibration guard: prevent spurious dataset n-gram artifacts on normal HTTPS URLs with zero threat indicators
-        is_clean_https = (
-            not adv_feats.get("is_http_non_ssl")
-            and not adv_feats.get("is_executable_drop")
+        # Clean-HTTPS / clean-HTTP-content calibration guard: prevent spurious dataset n-gram artifacts on normal URLs with zero threat indicators
+        is_clean_structure = (
+            not adv_feats.get("is_executable_drop")
             and not feat_dict.get("brand_impersonation_flag")
             and not feat_dict.get("is_ip_address")
             and not feat_dict.get("is_punycode")
@@ -244,8 +243,10 @@ class URLThreatDetectionInferenceEngine:
             and not adv_feats.get("protocol_downgrade_flag")
             and not offline_redirect.get("has_redirect_param")
         )
-        if is_clean_https and raw_prob < 0.96:
+        if is_clean_structure and not adv_feats.get("is_http_non_ssl") and raw_prob < 0.96:
             log_odds -= 2.5
+        elif is_clean_structure and adv_feats.get("is_http_non_ssl") and feat_dict.get("path_length", 0) >= 5 and raw_prob < 0.94:
+            log_odds -= 1.4
 
         # Nuanced micro-calibration from exact URL structural entropy and length
         entropy_val = float(feat_dict.get("entropy_url", 3.8))
@@ -253,7 +254,17 @@ class URLThreatDetectionInferenceEngine:
         log_odds += (entropy_val - 3.8) * 0.22
         log_odds += max(0.0, url_len - 45.0) * 0.006
 
-        if adv_feats.get("is_http_non_ssl") and log_odds > -2.0:
+        if adv_feats.get("is_http_non_ssl") and (
+            num_kw >= 1
+            or feat_dict.get("is_suspicious_tld")
+            or feat_dict.get("brand_impersonation_flag")
+            or feat_dict.get("is_ip_address")
+            or host_digits >= 2
+            or host_hyphens >= 1
+            or adv_feats.get("consonant_cluster_anomaly")
+            or adv_feats.get("is_abused_dynamic_host")
+            or is_high_risk_paas
+        ):
             log_odds += 0.45
 
         # If input was an open-redirect wrapper with an embedded risky target, also ensure base host risk isn't lost

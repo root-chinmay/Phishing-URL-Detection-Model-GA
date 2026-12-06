@@ -146,7 +146,7 @@ export const KNOWN_BRANDS: BrandEntry[] = [
   {
     name: "Google",
     domains: ["google.com", "google.co.uk", "google.co.in", "accounts.google.com", "youtube.com"],
-    aliases: ["google", "googl", "gmail", "googledrive", "youtube"],
+    aliases: ["google", "googl", "googie", "gmail", "googledrive", "youtube"],
     category: "Technology & Identity"
   },
   {
@@ -272,7 +272,7 @@ export const KNOWN_BRANDS: BrandEntry[] = [
   {
     name: "SBI",
     domains: ["sbi.co.in", "onlinesbi.sbi"],
-    aliases: ["onlinesbi", "sbi-yono", "sbi-online"],
+    aliases: ["onlinesbi", "sbi-yono", "sbibank"],
     category: "Banking"
   },
   {
@@ -549,7 +549,7 @@ export function detectBrandImpersonation(hostname: string, fullUrl: string) {
         if (tok.length < 4 || alias.length < 4) continue;
         for (const tv of normalizeConfusables(tok)) {
           const sim = stringSimilarity(alias, tv);
-          if (sim >= 0.80) {
+          if (sim >= 0.85) {
             return { isImpersonating: true, brand: brand.name, similarity: sim };
           }
         }
@@ -789,8 +789,7 @@ export function analyzeUrlClient(
     logOdds += 0.8;
   }
 
-  const isCleanHttps =
-    !adv.isHttpNonSsl &&
+  const isCleanStructure =
     !adv.isExecutableDrop &&
     !brandCheck.isImpersonating &&
     !isIp &&
@@ -812,8 +811,10 @@ export function analyzeUrlClient(
     !isEffectiveShortener &&
     !adv.protocolDowngrade &&
     !embeddedTarget;
-  if (isCleanHttps && rawMlProb < 0.96) {
+  if (isCleanStructure && !adv.isHttpNonSsl && rawMlProb < 0.96) {
     logOdds -= 2.5;
+  } else if (isCleanStructure && adv.isHttpNonSsl && pyPath.length >= 5 && rawMlProb < 0.94) {
+    logOdds -= 1.4;
   }
   if (adv.hasUserinfoAt) {
     logOdds += 2.2;
@@ -844,7 +845,18 @@ export function analyzeUrlClient(
   logOdds += (entropy - 3.8) * 0.22;
   logOdds += Math.max(0, urlLen - 45) * 0.006;
 
-  if (adv.isHttpNonSsl && logOdds > -2.0) {
+  if (
+    adv.isHttpNonSsl &&
+    (numKeywords >= 1 ||
+      isSuspiciousTld ||
+      brandCheck.isImpersonating ||
+      isIp ||
+      hostDigits >= 2 ||
+      hostHyphens >= 1 ||
+      adv.consonantClusterAnomaly ||
+      isAbusedDynamicHost ||
+      isHighRiskPaas)
+  ) {
     logOdds += 0.45;
   }
 

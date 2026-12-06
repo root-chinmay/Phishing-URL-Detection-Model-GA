@@ -111,7 +111,7 @@ def extract_brand_impersonation_features(domain: str, full_url: str, brands: lis
                     sim = calculate_similarity(alias, tv)
                     if sim > max_similarity:
                         max_similarity = sim
-                    if sim >= 0.80 and len(alias) >= 4:
+                    if sim >= 0.85 and len(alias) >= 4:
                         detected_brand = brand_name
                         is_impersonating = 1
 
