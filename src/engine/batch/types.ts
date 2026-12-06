@@ -36,6 +36,33 @@ export interface BatchResultRow {
   row_number: number;
   error: string;
   detector_version: string;
+  conformal_prediction_set?: string;
+  uncertainty_status?: 'low' | 'medium' | 'high' | '';
+  out_of_distribution?: boolean | '';
+  char_ml_probability_percent?: number | null;
+  student_tree_probability_percent?: number | null;
+  raw_ml_ensemble_percent?: number | null;
+  url_length?: number | null;
+  hostname_length?: number | null;
+  entropy?: number | null;
+  max_path_token_entropy?: number | null;
+  vowel_ratio?: number | null;
+  num_keywords?: number | null;
+  num_subdomains?: number | null;
+  char_ngram_score?: number | null;
+  homoglyphs_count?: number | null;
+  is_http_non_ssl?: boolean | '';
+  is_ip?: boolean | '';
+  is_punycode?: boolean | '';
+  is_suspicious_tld?: boolean | '';
+  has_encoded_payload?: boolean | '';
+  consonant_cluster_anomaly?: boolean | '';
+  has_port_obfuscation?: boolean | '';
+  has_double_extension?: boolean | '';
+  has_userinfo_at?: boolean | '';
+  redirect_hop_count?: number | null;
+  cross_domain_redirects?: number | null;
+  protocol_downgrade?: boolean | '';
 }
 
 export interface RuleMetrics {

@@ -190,6 +190,8 @@ export const BatchTestPanel: React.FC = () => {
   const [tableQuery, setTableQuery] = useState<string>('');
   const [tableFilter, setTableFilter] = useState<ResultsTableFilter>('all');
   const [currentPage, setCurrentPage] = useState<number>(1);
+  const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({});
+  const [expandAllFeatures, setExpandAllFeatures] = useState<boolean>(false);
 
   const clearStaleResults = () => {
     if (results !== null) {
@@ -199,6 +201,8 @@ export const BatchTestPanel: React.FC = () => {
       setTableQuery('');
       setTableFilter('all');
       setCurrentPage(1);
+      setExpandedRows({});
+      setExpandAllFeatures(false);
       setProgress({ scored: 0, total: parsedUpload?.dataRows.length ?? 0 });
     }
   };
@@ -335,6 +339,8 @@ export const BatchTestPanel: React.FC = () => {
     setTableQuery('');
     setTableFilter('all');
     setCurrentPage(1);
+    setExpandedRows({});
+    setExpandAllFeatures(false);
     setLastRunShortenerMode(resolveShorteners ? 'on' : 'off');
     setProgress({ scored: 0, total: inputRows.length });
 
@@ -417,7 +423,7 @@ export const BatchTestPanel: React.FC = () => {
   const handleDownloadResults = () => {
     if (!results || !parsedUpload) return;
     const stamp = formatTimestampForFilename(new Date());
-    const csv = toCsv(formatResultRowsForCsv(results), RESULTS_CSV_COLUMNS);
+    const csv = toCsv(formatResultRowsForCsv(results, metrics), RESULTS_CSV_COLUMNS);
     triggerCsvDownload(`batch_results_${parsedUpload.baseName}_${stamp}.csv`, csv);
   };
 
@@ -940,14 +946,27 @@ export const BatchTestPanel: React.FC = () => {
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div>
                   <h4 className="text-xs font-semibold text-white">
-                    Per-URL Detection Report ({numberFmt.format(filteredRows.length)} matching URLs)
+                    Per-URL Detailed Report ({numberFmt.format(filteredRows.length)} matching URLs)
                   </h4>
                   <p className="text-[11px] text-slate-400">
-                    Exact Scanner parity: % Risk, Benign %, Classification, Confidence, Outcome, and Risk Factors for every URL.
+                    Strict F1: <span className="font-mono text-cyan-300 font-semibold">{formatRatioPercent(metrics.strict.f1)}</span>{' '}
+                    &bull; Cautious F1: <span className="font-mono text-amber-300 font-semibold">{formatRatioPercent(metrics.cautious.f1)}</span>{' '}
+                    &bull; Every URL shows % Risk, Benign %, ML sub-scores, and full feature breakdown.
                   </p>
                 </div>
 
-                <div className="flex flex-col sm:flex-row gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setExpandAllFeatures((prev) => !prev)}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs border transition-all cursor-pointer ${
+                      expandAllFeatures
+                        ? 'bg-cyan-500/20 border-cyan-500/40 text-cyan-300'
+                        : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {expandAllFeatures ? 'Hide Feature Details' : 'Show All Feature Details'}
+                  </button>
                   <div className="relative">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
@@ -987,21 +1006,20 @@ export const BatchTestPanel: React.FC = () => {
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
                     <tr className="bg-slate-900 text-slate-400 border-b border-slate-800 text-[11px]">
-                      <th className="py-2 px-3 w-14">#</th>
-                      <th className="py-2 px-3 min-w-[240px]">URL</th>
-                      <th className="py-2 px-3">True Label</th>
+                      <th className="py-2 px-3 w-12">#</th>
+                      <th className="py-2 px-3 min-w-[220px]">URL</th>
                       <th className="py-2 px-3 text-right">% Risk</th>
                       <th className="py-2 px-3 text-right">Benign %</th>
-                      <th className="py-2 px-3">Predicted</th>
-                      <th className="py-2 px-3">Confidence</th>
+                      <th className="py-2 px-3">True / Pred</th>
                       <th className="py-2 px-3">Outcome (S/C)</th>
-                      <th className="py-2 px-3 min-w-[200px]">Risk Factors / Error</th>
+                      <th className="py-2 px-3">ML Scores (Char / Tree)</th>
+                      <th className="py-2 px-3 min-w-[180px]">Risk Factors &amp; Features</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60 font-mono text-[11px] text-slate-200">
                     {pagedRows.length === 0 ? (
                       <tr>
-                        <td colSpan={9} className="py-6 text-center text-slate-500 font-sans">
+                        <td colSpan={8} className="py-6 text-center text-slate-500 font-sans">
                           No rows match the current filter.
                         </td>
                       </tr>
@@ -1030,49 +1048,115 @@ export const BatchTestPanel: React.FC = () => {
                             : row.predicted_class === 'uncertain'
                             ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
                             : 'bg-slate-800 text-slate-400 border-slate-700';
+                        const isExpanded = expandAllFeatures || !!expandedRows[row.row_number];
 
                         return (
-                          <tr key={row.row_number} className="hover:bg-slate-900/60">
-                            <td className="py-2 px-3 text-slate-500">{row.row_number}</td>
-                            <td className="py-2 px-3 max-w-xs break-all text-slate-100">
-                              {row.url || '(empty)'}
-                              {row.impersonated_brand && (
-                                <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px]">
-                                  brand:{row.impersonated_brand}
+                          <React.Fragment key={row.row_number}>
+                            <tr className="hover:bg-slate-900/60">
+                              <td className="py-2 px-3 text-slate-500">{row.row_number}</td>
+                              <td className="py-2 px-3 max-w-xs break-all text-slate-100">
+                                {row.url || '(empty)'}
+                                {row.impersonated_brand && (
+                                  <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px]">
+                                    brand:{row.impersonated_brand}
+                                  </span>
+                                )}
+                              </td>
+                              <td className={`py-2 px-3 text-right ${riskBadgeClass}`}>
+                                {riskVal === null ? 'N/A' : `${riskVal.toFixed(1)}%`}
+                              </td>
+                              <td className="py-2 px-3 text-right text-slate-300">
+                                {benignVal === null ? 'N/A' : `${benignVal.toFixed(1)}%`}
+                              </td>
+                              <td className="py-2 px-3">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-slate-400">{row.original_label}</span>
+                                  <span className="text-slate-600">&rarr;</span>
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] uppercase border ${predBadgeClass}`}>
+                                    {row.predicted_class || 'error'}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="py-2 px-3 text-slate-300">
+                                {row.outcome_strict} / {row.outcome_cautious}
+                                <span className="block text-[10px] text-slate-500 capitalize">
+                                  conf: {row.confidence || '—'}
                                 </span>
-                              )}
-                            </td>
-                            <td className="py-2 px-3 text-slate-300">
-                              {row.original_label}
-                              {row.original_label_raw && row.original_label_raw !== row.original_label && (
-                                <span className="text-slate-500 ml-1">({row.original_label_raw})</span>
-                              )}
-                            </td>
-                            <td className={`py-2 px-3 text-right ${riskBadgeClass}`}>
-                              {riskVal === null ? 'N/A' : `${riskVal.toFixed(1)}%`}
-                            </td>
-                            <td className="py-2 px-3 text-right text-slate-300">
-                              {benignVal === null ? 'N/A' : `${benignVal.toFixed(1)}%`}
-                            </td>
-                            <td className="py-2 px-3">
-                              <span className={`px-2 py-0.5 rounded-full text-[10px] uppercase border ${predBadgeClass}`}>
-                                {row.predicted_class || 'error'}
-                              </span>
-                            </td>
-                            <td className="py-2 px-3 text-slate-300 capitalize">
-                              {row.confidence || '—'}
-                            </td>
-                            <td className="py-2 px-3 text-slate-300">
-                              {row.outcome_strict} / {row.outcome_cautious}
-                            </td>
-                            <td className="py-2 px-3 max-w-sm break-words text-slate-400">
-                              {row.error ? (
-                                <span className="text-rose-400">{row.error}</span>
-                              ) : (
-                                row.top_reasons || '—'
-                              )}
-                            </td>
-                          </tr>
+                              </td>
+                              <td className="py-2 px-3 text-slate-300">
+                                {row.char_ml_probability_percent !== null && row.char_ml_probability_percent !== undefined ? (
+                                  <div className="space-y-0.5 text-[10px]">
+                                    <div>
+                                      Char: <span className="text-cyan-300">{row.char_ml_probability_percent.toFixed(1)}%</span>
+                                    </div>
+                                    <div>
+                                      Tree: <span className="text-slate-200">{(row.student_tree_probability_percent ?? 0).toFixed(1)}%</span>
+                                    </div>
+                                    <div>
+                                      Ens: <span className="text-slate-200">{(row.raw_ml_ensemble_percent ?? 0).toFixed(1)}%</span>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  '—'
+                                )}
+                              </td>
+                              <td className="py-2 px-3 max-w-sm break-words text-slate-400">
+                                <div>
+                                  {row.error ? (
+                                    <span className="text-rose-400">{row.error}</span>
+                                  ) : (
+                                    row.top_reasons || '—'
+                                  )}
+                                </div>
+                                {!row.error && row.url_length !== undefined && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedRows((prev) => ({
+                                        ...prev,
+                                        [row.row_number]: !isExpanded
+                                      }))
+                                    }
+                                    className="mt-1 text-[10px] text-cyan-400 hover:text-cyan-300 underline cursor-pointer"
+                                  >
+                                    {isExpanded ? 'Hide feature scores' : 'Show feature scores'}
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                            {isExpanded && !row.error && row.url_length !== undefined && (
+                              <tr className="bg-slate-900/50">
+                                <td colSpan={8} className="px-4 py-2.5 text-[10px] text-slate-300">
+                                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-x-4 gap-y-1.5">
+                                    <span>URL Length: <strong className="text-white">{row.url_length}</strong></span>
+                                    <span>Host Length: <strong className="text-white">{row.hostname_length}</strong></span>
+                                    <span>Entropy: <strong className="text-white">{row.entropy}</strong></span>
+                                    <span>Max Path Entropy: <strong className="text-white">{row.max_path_token_entropy}</strong></span>
+                                    <span>Vowel Ratio: <strong className="text-white">{row.vowel_ratio}</strong></span>
+                                    <span>Keywords: <strong className="text-white">{row.num_keywords}</strong></span>
+                                    <span>Subdomains: <strong className="text-white">{row.num_subdomains}</strong></span>
+                                    <span>N-gram Score: <strong className="text-white">{row.char_ngram_score}</strong></span>
+                                    <span>Homoglyphs: <strong className="text-white">{row.homoglyphs_count}</strong></span>
+                                    <span>HTTP (No SSL): <strong className="text-white">{String(row.is_http_non_ssl)}</strong></span>
+                                    <span>Direct IP: <strong className="text-white">{String(row.is_ip)}</strong></span>
+                                    <span>Punycode: <strong className="text-white">{String(row.is_punycode)}</strong></span>
+                                    <span>Suspicious TLD: <strong className="text-white">{String(row.is_suspicious_tld)}</strong></span>
+                                    <span>Encoded Payload: <strong className="text-white">{String(row.has_encoded_payload)}</strong></span>
+                                    <span>DGA Anomaly: <strong className="text-white">{String(row.consonant_cluster_anomaly)}</strong></span>
+                                    <span>Double Ext: <strong className="text-white">{String(row.has_double_extension)}</strong></span>
+                                    <span>Userinfo &apos;@&apos;: <strong className="text-white">{String(row.has_userinfo_at)}</strong></span>
+                                    <span>Port Obfuscation: <strong className="text-white">{String(row.has_port_obfuscation)}</strong></span>
+                                    <span>Conformal Set: <strong className="text-cyan-300">{`{ ${row.conformal_prediction_set || ''} }`}</strong></span>
+                                    <span>Uncertainty: <strong className="text-white">{row.uncertainty_status || '—'}</strong></span>
+                                    <span>Out of Dist: <strong className="text-white">{String(row.out_of_distribution)}</strong></span>
+                                    <span>Redirect Hops: <strong className="text-white">{row.redirect_hop_count}</strong></span>
+                                    <span>Cross-Dom Redir: <strong className="text-white">{row.cross_domain_redirects}</strong></span>
+                                    <span>Downgrade: <strong className="text-white">{String(row.protocol_downgrade)}</strong></span>
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
                         );
                       })
                     )}

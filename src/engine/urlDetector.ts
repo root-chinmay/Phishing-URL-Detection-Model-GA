@@ -598,6 +598,11 @@ export interface DetectionResult {
     has_double_extension: boolean;
     has_userinfo_at: boolean;
     char_ngram_score: number;
+    char_ml_probability_percent: number;
+    student_tree_probability_percent: number;
+    raw_ml_ensemble_percent: number;
+    is_http_non_ssl: boolean;
+    vowel_ratio: number;
     redirect_hop_count: number;
     cross_domain_redirects: number;
     protocol_downgrade: boolean;
@@ -1119,6 +1124,11 @@ export function analyzeUrlClient(
       has_double_extension: adv.hasDoubleExtension,
       has_userinfo_at: adv.hasUserinfoAt,
       char_ngram_score: adv.charNgramScore,
+      char_ml_probability_percent: Math.round(charMlProb * 1000) / 10,
+      student_tree_probability_percent: Math.round(studentTreeProb * 1000) / 10,
+      raw_ml_ensemble_percent: Math.round(rawMlProb * 1000) / 10,
+      is_http_non_ssl: adv.isHttpNonSsl,
+      vowel_ratio: Math.round(adv.vowelRatio * 1000) / 1000,
       redirect_hop_count: adv.redirectHopCount,
       cross_domain_redirects: adv.crossDomainRedirects,
       protocol_downgrade: adv.protocolDowngrade,
