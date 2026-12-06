@@ -12,6 +12,11 @@ import {
 } from 'lucide-react';
 import { parseCsv, RESULTS_CSV_COLUMNS, toCsv } from '../engine/batch/csv';
 import {
+  isExcelFilename,
+  parseExcelBuffer,
+  stripDatasetExtension
+} from '../engine/batch/excel';
+import {
   detectColumns,
   isModelOutputColumn,
   normaliseLabel
@@ -67,6 +72,9 @@ interface ParsedUpload {
   dataRows: string[][];
   detectedUrlCol: number;
   detectedLabelCol: number | null;
+  sheetNames?: string[];
+  selectedSheet?: string;
+  sheets?: Record<string, string[][]>;
 }
 
 function formatTimestampForFilename(date: Date): string {
@@ -214,23 +222,18 @@ export const BatchTestPanel: React.FC = () => {
     setResultsClearedNotice(false);
 
     const lowerName = file.name.toLowerCase();
-    if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls')) {
-      setParsedUpload(null);
-      setFileError(
-        "Excel files aren't supported. In Excel use File → Save As → CSV UTF-8, then import that file."
-      );
-      return;
-    }
+    const isExcel = isExcelFilename(lowerName);
+    const isCsv = lowerName.endsWith('.csv');
 
-    if (!lowerName.endsWith('.csv')) {
+    if (!isCsv && !isExcel) {
       setParsedUpload(null);
-      setFileError('Please select a .csv file.');
+      setFileError('Please select a .csv or Excel (.xlsx, .xls, .xlsm, .xlsb, .ods) file.');
       return;
     }
 
     if (file.size === 0) {
       setParsedUpload(null);
-      setFileError('The selected CSV file is empty.');
+      setFileError('The selected file is empty.');
       return;
     }
 
@@ -238,26 +241,41 @@ export const BatchTestPanel: React.FC = () => {
       const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
       setParsedUpload(null);
       setFileError(
-        `File size (${sizeMb} MB) exceeds the ${MAX_FILE_SIZE_MB} MB limit. Please upload a CSV with at most ${numberFmt.format(MAX_DATA_ROWS)} rows.`
+        `File size (${sizeMb} MB) exceeds the ${MAX_FILE_SIZE_MB} MB limit. Please upload a dataset with at most ${numberFmt.format(MAX_DATA_ROWS)} rows.`
       );
       return;
     }
 
-    const text = await file.text();
     let allRows: string[][];
+    let sheetNames: string[] | undefined;
+    let selectedSheet: string | undefined;
+    let sheets: Record<string, string[][]> | undefined;
+
     try {
-      allRows = parseCsv(text);
+      if (isExcel) {
+        const buffer = await file.arrayBuffer();
+        const workbook = await parseExcelBuffer(buffer);
+        sheetNames = workbook.sheetNames;
+        selectedSheet = workbook.defaultSheet;
+        sheets = workbook.sheets;
+        allRows = workbook.sheets[workbook.defaultSheet] ?? [];
+      } else {
+        const text = await file.text();
+        allRows = parseCsv(text);
+      }
     } catch (err) {
       setParsedUpload(null);
       setFileError(
-        err instanceof Error ? err.message : 'Failed to parse CSV file.'
+        err instanceof Error
+          ? err.message
+          : `Failed to parse ${isExcel ? 'Excel' : 'CSV'} file.`
       );
       return;
     }
 
     if (allRows.length === 0) {
       setParsedUpload(null);
-      setFileError('The selected CSV file is empty.');
+      setFileError('The selected file is empty.');
       return;
     }
 
@@ -266,7 +284,7 @@ export const BatchTestPanel: React.FC = () => {
 
     if (dataRows.length === 0) {
       setParsedUpload(null);
-      setFileError('No data rows found in this CSV file.');
+      setFileError('No data rows found in this file.');
       return;
     }
 
@@ -278,7 +296,7 @@ export const BatchTestPanel: React.FC = () => {
       return;
     }
 
-    const baseName = file.name.replace(/\.csv$/i, '') || 'batch';
+    const baseName = stripDatasetExtension(file.name);
     setParsedUpload({
       fileName: file.name,
       baseName,
@@ -286,7 +304,10 @@ export const BatchTestPanel: React.FC = () => {
       headers: detected.headers,
       dataRows,
       detectedUrlCol: detected.urlColIndex,
-      detectedLabelCol: detected.labelColIndex
+      detectedLabelCol: detected.labelColIndex,
+      sheetNames,
+      selectedSheet,
+      sheets
     });
     setUrlColIndex(detected.urlColIndex);
     setLabelColIndex(detected.labelColIndex);
@@ -295,6 +316,43 @@ export const BatchTestPanel: React.FC = () => {
     setTableQuery('');
     setTableFilter('all');
     setCurrentPage(1);
+    setExpandedRows({});
+    setExpandAllFeatures(false);
+    setProgress({ scored: 0, total: dataRows.length });
+  };
+
+  const handleSheetChange = (nextSheet: string) => {
+    if (!parsedUpload || !parsedUpload.sheets) return;
+    const allRows = parsedUpload.sheets[nextSheet] ?? [];
+    setFileError(null);
+    if (allRows.length === 0) {
+      setFileError(`Sheet "${nextSheet}" is empty.`);
+      return;
+    }
+    const detected = detectColumns(allRows[0], allRows[1]);
+    const dataRows = detected.hasHeader ? allRows.slice(1) : allRows;
+    if (dataRows.length === 0) {
+      setFileError(`No data rows found in sheet "${nextSheet}".`);
+      return;
+    }
+    if (dataRows.length > MAX_DATA_ROWS) {
+      setFileError(
+        `Sheet "${nextSheet}" has ${numberFmt.format(dataRows.length)} data rows, which exceeds the ${numberFmt.format(MAX_DATA_ROWS)}-row limit.`
+      );
+      return;
+    }
+    clearStaleResults();
+    setParsedUpload({
+      ...parsedUpload,
+      selectedSheet: nextSheet,
+      hasHeader: detected.hasHeader,
+      headers: detected.headers,
+      dataRows,
+      detectedUrlCol: detected.urlColIndex,
+      detectedLabelCol: detected.labelColIndex
+    });
+    setUrlColIndex(detected.urlColIndex);
+    setLabelColIndex(detected.labelColIndex);
     setProgress({ scored: 0, total: dataRows.length });
   };
 
@@ -458,7 +516,7 @@ export const BatchTestPanel: React.FC = () => {
               <span>Batch URL Test</span>
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Upload a CSV of URLs (up to {numberFmt.format(MAX_DATA_ROWS)} rows, {MAX_FILE_SIZE_MB} MB) to score every URL identically to the live Scanner and inspect per-URL % risk, F1 score, Accuracy, Precision, Recall, and confusion-matrix metrics.
+              Upload a CSV or Excel workbook (.csv, .xlsx, .xls) of URLs (up to {numberFmt.format(MAX_DATA_ROWS)} rows, {MAX_FILE_SIZE_MB} MB) to score every URL identically to the live Scanner and inspect per-URL % risk, F1 score, Accuracy, Precision, Recall, and confusion-matrix metrics.
             </p>
           </div>
           <span className="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-300 self-start sm:self-auto">
@@ -489,7 +547,7 @@ export const BatchTestPanel: React.FC = () => {
           <input
             ref={fileInputRef}
             type="file"
-            accept=".csv,.xlsx,.xls,text/csv"
+            accept=".csv,.xlsx,.xls,.xlsm,.xlsb,.ods,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
             onChange={(e) => {
               const selected = e.target.files?.[0];
               if (selected) void handleFile(selected);
@@ -499,10 +557,11 @@ export const BatchTestPanel: React.FC = () => {
           />
           <Upload className="w-7 h-7 text-slate-400 mx-auto mb-2" />
           <p className="text-xs font-medium text-slate-200">
-            Drop a <span className="font-mono text-cyan-300">.csv</span> file here or click to choose a file
+            Drop a <span className="font-mono text-cyan-300">.csv</span> or{' '}
+            <span className="font-mono text-emerald-300">.xlsx / .xls</span> file here or click to choose a file
           </p>
           <p className="text-[11px] text-slate-500 mt-1">
-            UTF-8 CSV (comma, semicolon, or tab delimited; max {MAX_FILE_SIZE_MB} MB / {numberFmt.format(MAX_DATA_ROWS)} data rows)
+            CSV (comma, semicolon, tab) or Excel workbooks (.xlsx, .xls, .xlsm, .xlsb, .ods) &mdash; max {MAX_FILE_SIZE_MB} MB / {numberFmt.format(MAX_DATA_ROWS)} data rows
           </p>
         </div>
 
@@ -540,6 +599,24 @@ export const BatchTestPanel: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+              {parsedUpload.sheetNames && parsedUpload.sheetNames.length > 1 && (
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Excel Sheet</label>
+                  <select
+                    value={parsedUpload.selectedSheet ?? parsedUpload.sheetNames[0]}
+                    onChange={(e) => handleSheetChange(e.target.value)}
+                    disabled={isRunning}
+                    className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 focus:outline-none focus:border-blue-500"
+                  >
+                    {parsedUpload.sheetNames.map((sheetName) => (
+                      <option key={sheetName} value={sheetName}>
+                        {sheetName} ({numberFmt.format((parsedUpload.sheets?.[sheetName] ?? []).length)} rows)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div>
                 <label className="block text-[11px] text-slate-400 mb-1">URL Column</label>
                 <select
